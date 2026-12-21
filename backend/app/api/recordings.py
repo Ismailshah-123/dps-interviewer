@@ -26,7 +26,7 @@ storage = get_storage()
 @router.post("/{interview_id}", response_model=RecordingOut, status_code=201)
 async def upload_recording(interview_id: UUID, file: UploadFile = File(...), db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
     interview = await db.get(Interview, interview_id)
-    assert_interview_access(interview, user, reviewer_queue_only=False)
+    interview = assert_interview_access(interview, user, reviewer_queue_only=False)
     # Browsers send parameters such as "audio/webm;codecs=opus"; only the media type matters here.
     mime_type = (file.content_type or "").split(";")[0].strip().lower()
     if mime_type not in settings.allowed_audio_mime_types: raise HTTPException(status_code=415, detail="Unsupported audio MIME type")
@@ -95,7 +95,7 @@ async def upload_recording(interview_id: UUID, file: UploadFile = File(...), db:
 async def download_recording(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     from fastapi.responses import StreamingResponse
     interview = await db.get(Interview, interview_id)
-    assert_interview_access(interview, user)
+    interview = assert_interview_access(interview, user)
     recording = await db.scalar(db.select(Recording).where(Recording.interview_id == interview_id).order_by(Recording.created_at.desc()))
     if not recording: raise HTTPException(status_code=404, detail="Recording not found")
     return StreamingResponse(storage.open(recording.storage_key), media_type=recording.mime_type, headers={"Content-Disposition": f'attachment; filename="{recording.original_filename}"'})

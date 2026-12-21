@@ -39,7 +39,7 @@ async def update_field(form_id: UUID, field_id: str, body: FormFieldUpdate, db: 
     form = await db.get(InterviewForm, form_id)
     if not form: raise HTTPException(status_code=404, detail="Form not found")
     interview = await db.get(Interview, form.interview_id)
-    assert_interview_access(interview, user)
+    interview = assert_interview_access(interview, user)
     assert_can_edit_interview(interview, user)
     field = await db.scalar(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
     if not field: raise HTTPException(status_code=404, detail="Field not found")
@@ -55,7 +55,7 @@ async def confirm_field(form_id: UUID, field_id: str, db: TenantSession = Depend
     form = await db.get(InterviewForm, form_id)
     if not form: raise HTTPException(status_code=404, detail="Form not found")
     interview = await db.get(Interview, form.interview_id)
-    assert_interview_access(interview, user)
+    interview = assert_interview_access(interview, user)
     assert_can_edit_interview(interview, user)
     field = await db.scalar(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
     if not field: raise HTTPException(status_code=404, detail="Field not found")
@@ -70,6 +70,14 @@ async def pdf(interview_id: UUID, db: TenantSession = Depends(get_tenant_session
     if not form: raise HTTPException(status_code=404, detail="Form not ready")
     candidate = await db.get(Candidate, interview.candidate_id)
     template = await db.get(InterviewTemplateVersion, form.template_version_id)
+    # Both gets are TENANT-SCOPED, so either can return None for a row whose tenant_id is
+    # NULL even though the foreign key guarantees the row exists. Without these checks the
+    # export raised AttributeError and the interviewer saw "Internal server error" with no
+    # indication that the record, rather than the server, was the problem.
+    if not template:
+        raise HTTPException(status_code=404, detail="Interview template version not found")
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")
     fields = []
     values = {f.field_id:f for f in (await db.scalars(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form.id))).all()}
     for spec in template.fields:

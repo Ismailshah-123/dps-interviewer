@@ -2,8 +2,8 @@ import hashlib
 from uuid import uuid4
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.tenant_session import SessionLike
 from app.models.models import (
     Candidate,
     Interview,
@@ -21,7 +21,7 @@ from app.services.storage.factory import get_storage
 
 
 async def create_final_interview_pdf(
-    db: AsyncSession,
+    db: SessionLike,
     interview: Interview,
     actor: User,
 ) -> StoredDocument:

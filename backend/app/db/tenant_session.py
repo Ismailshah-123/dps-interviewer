@@ -299,3 +299,10 @@ async def resolve_tenant_context(
         ),
         None,
     )
+
+
+# Routers hold a TenantSession, workers and auth endpoints hold a plain AsyncSession, and
+# helpers such as record_audit are called with both. TenantSession WRAPS an AsyncSession
+# rather than subclassing it, so without this alias every tenant-scoped call site is a
+# type error -- which is how 29 arg-type errors accumulated and hid real ones among them.
+SessionLike = AsyncSession | TenantSession

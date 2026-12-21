@@ -13,7 +13,7 @@ router = APIRouter(prefix="/processing", tags=["processing"])
 @router.get("/{interview_id}")
 async def status(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     interview = await db.get(Interview, interview_id)
-    assert_interview_access(interview, user)
+    interview = assert_interview_access(interview, user)
     jobs = (await db.scalars(db.select(ProcessingJob).where(ProcessingJob.interview_id == interview_id).order_by(ProcessingJob.created_at.desc()))).all()
     return {"interview_status": interview.status, "jobs":[{"id":str(j.id),"type":j.job_type,"status":j.status,"attempts":j.attempts,"error":j.error_message} for j in jobs]}
 

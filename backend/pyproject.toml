@@ -62,7 +62,12 @@ ignore = [
 ]
 
 [tool.mypy]
-python_version = "3.11"
+# Must match the interpreter the code actually runs on. It was pinned to 3.11 while the
+# development venv ran 3.13 and Render ran 3.14, which had two consequences: mypy checked
+# against semantics the code never executes under, and a dependency using the 3.12 `type`
+# statement aborted the whole run with a syntax error -- so a full `mypy app` reported one
+# error in a third-party file and checked nothing of ours.
+python_version = "3.13"
 ignore_missing_imports = true
 warn_unused_ignores = true
 
