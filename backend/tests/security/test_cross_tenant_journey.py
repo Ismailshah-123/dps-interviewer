@@ -270,13 +270,10 @@ async def test_admin_audit_log_never_contains_another_tenant(client, two_schools
     response = await client.get("/api/v1/admin/audit?limit=100", headers=a["headers"])
     assert response.status_code == 200, response.text
 
-    async with SessionLocal() as db:
-        b_org = b["organization_id"]
-        rows = response.json()["items"]
+    rows = response.json()["items"]
     returned_ids = {row.get("resource_id") for row in rows}
     assert b["interview_id"] not in returned_ids
     assert b["candidate_id"] not in returned_ids
-    assert b_org is not None
 
 
 async def test_admin_storage_library_never_contains_another_tenant(client, two_schools):

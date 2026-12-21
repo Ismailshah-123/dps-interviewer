@@ -17,10 +17,9 @@ from sqlalchemy import select
 from app.db.session import SessionLocal
 from app.models.models import (
     Invitation,
-    InvitationStatus,
     Membership,
-    OrgRole,
     Organization,
+    OrgRole,
     User,
 )
 from tests.conftest import ADMIN_CREDENTIALS

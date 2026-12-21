@@ -21,3 +21,7 @@ SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=
 async def get_db():
     async with SessionLocal() as session:
         yield session
+
+# Registering the append-only guard on Session requires the module to be imported. Done
+# here, at the single place sessions are created, so no caller has to remember it.
+from app.services import audit as _audit  # noqa: E402,F401  (import for its side effect)
