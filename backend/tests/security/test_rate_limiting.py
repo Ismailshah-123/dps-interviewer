@@ -18,11 +18,19 @@ from app.core.rate_limit import limiter
 
 
 @pytest.fixture(autouse=True)
-def _reset_limiter():
-    """The limiter stores counters in-process, so state leaks between tests without this."""
+def _enabled_limiter():
+    """Turn the limiter ON for this module only, and clear its counters around each test.
+
+    The suite disables rate limiting globally (see tests/conftest.py): every test shares
+    one client address, so a production-realistic login limit would fail unrelated tests.
+    Enabling it here keeps the feature genuinely covered without that coupling.
+    """
+    previous = limiter.enabled
+    limiter.enabled = True
     limiter.reset()
     yield
     limiter.reset()
+    limiter.enabled = previous
 
 
 async def test_login_is_rate_limited_per_ip(client, monkeypatch):
@@ -160,6 +168,19 @@ def test_forwarded_for_is_ignored_when_not_trusted(monkeypatch):
     assert _client_key(request) == "10.0.0.1"
 
 
-def test_limiter_is_actually_enabled():
-    """The whole point: this dependency was installed and inert for the project's life."""
-    assert limiter.enabled is True
+def test_limiter_is_wired_into_the_application():
+    """The whole point: this dependency was installed and inert for the project's life.
+
+    Asserts the middleware is mounted and the handler registered, which is what makes the
+    limiter take effect -- `enabled` alone was true even while nothing was limited,
+    because @limiter.limit sat above @router.post and the router registered the
+    undecorated function.
+    """
+    from slowapi.errors import RateLimitExceeded
+    from slowapi.middleware import SlowAPIMiddleware
+
+    from app.main import app
+
+    assert SlowAPIMiddleware in [m.cls for m in app.user_middleware]
+    assert RateLimitExceeded in app.exception_handlers
+    assert app.state.limiter is limiter

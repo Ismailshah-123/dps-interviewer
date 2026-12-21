@@ -9,6 +9,10 @@ os.environ["STORAGE_ROOT"] = "./test_storage"
 # test that logged in as the admin.
 os.environ["DEFAULT_ADMIN_EMAIL"] = "admin@dps.example.com"
 os.environ["DEFAULT_ADMIN_PASSWORD"] = "TestPassword123!"
+# Rate limiting is disabled for the suite: every test shares one client address, so a
+# production-realistic login limit would fail unrelated tests. tests/security/
+# test_rate_limiting.py re-enables the limiter explicitly for its own cases.
+os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["TRANSCRIPTION_PROVIDER"] = "unavailable"
 os.environ["SUMMARIZATION_PROVIDER"] = "unavailable"
 import pytest
