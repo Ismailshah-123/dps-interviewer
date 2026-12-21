@@ -60,6 +60,14 @@ services:
       # Secrets and deployment-specific values. Every one must be set by an operator.
       - key: SECRET_KEY
         sync: false
+      # DATABASE_URL: link it from the database rather than pasting the string, so the
+      # password is never copied through a terminal, a chat window or this file. In the
+      # Render dashboard: Environment -> Add from Database -> pick the database ->
+      # property "Internal Connection String". Render then rotates it with the database.
+      # Any PostgreSQL scheme is accepted: Settings._require_async_driver rewrites
+      # postgresql:// and postgres:// onto the asyncpg driver, because create_async_engine
+      # rejects both ("No module named 'psycopg2'") and that error names neither cause
+      # nor fix.
       - key: DATABASE_URL
         sync: false
       - key: DEFAULT_ADMIN_PASSWORD
@@ -110,11 +118,34 @@ services:
 
 # NOT DEFINED HERE, deliberately:
 #
-#   databases:  Render's FREE PostgreSQL expires after 30 days and is then DELETED along
-#               with its snapshots. That has already taken this deployment down twice.
-#               Declaring one here would re-enter that cycle, so the database is chosen
-#               and attached by hand -- see docs/BACKUP_AND_RESTORE.md, which recommends
-#               an external provider whose free tier does not expire.
+#   databases:  Two reasons, and the second is the one that would bite today.
+#
+#               Render's FREE PostgreSQL expires 30 days after creation and is then
+#               DELETED along with its snapshots. That has already taken this deployment
+#               down twice. docs/BACKUP_AND_RESTORE.md recommends an external provider
+#               whose free tier does not expire.
+#
+#               A Render account may hold only ONE active free database. The current one
+#               is dps-interviewer-db (dpg-dckmgi9ksfps73eq1ihg-a, Oregon, PostgreSQL 16,
+#               expires 2027-01-20). Declaring a database here would make Render try to
+#               create a SECOND one on the next sync, which the API refuses with
+#               "cannot have more than one active free tier database" -- so the blueprint
+#               would fail as a whole, taking the service definitions with it.
+#
+#               On a paid plan, add and link it in one step:
+#
+#                 databases:
+#                   - name: dps-interviewer-db
+#                     plan: basic_256mb
+#                     region: oregon
+#                     postgresMajorVersion: "16"
+#
+#               and replace the DATABASE_URL entry above with:
+#
+#                 - key: DATABASE_URL
+#                   fromDatabase:
+#                     name: dps-interviewer-db
+#                     property: connectionString
 #
 #   worker:     A dedicated background worker is a paid service. INLINE_WORKER_ENABLED
 #               above runs the same loop inside the web service. The consequence is

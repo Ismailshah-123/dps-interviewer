@@ -14,6 +14,7 @@ from app.models.models import (
     InterviewReview,
     InterviewStatus,
     InterviewTemplateVersion,
+    NotificationEvent,
     Role,
     User,
 )
@@ -30,6 +31,7 @@ from app.services.authorization import (
     REVIEW_VISIBLE_STATUSES,
     assert_interview_access,
 )
+from app.services.notifications import notify, notify_many, reviewer_recipients
 from app.services.workflow import transition
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -91,6 +93,21 @@ async def create_interview(body: InterviewCreate, db: TenantSession = Depends(ge
     interview = Interview(candidate_id=candidate.id, interviewer_id=interviewer_id, template_version_id=template_id)
     db.add(interview); await db.flush()
     await record_audit(db, actor_user_id=user.id, action="interview.created", resource_type="interview", resource_id=interview.id)
+    # Notified before the commit so that a rolled-back creation cannot leave a
+    # notification about an interview that does not exist. notify() never raises, so a
+    # notification problem cannot fail the creation either.
+    if interviewer_id != user.id:
+        await notify(
+            db,
+            user_id=interviewer_id,
+            event=NotificationEvent.INTERVIEW_ASSIGNED.value,
+            title="New interview assigned",
+            body=f"You have been assigned an interview with {candidate.name}.",
+            tenant_id=interview.tenant_id,
+            resource_type="interview",
+            resource_id=interview.id,
+            dedupe_key=f"interview.assigned:{interview.id}",
+        )
     await db.commit(); await db.refresh(interview); return (await _decorate(db, [interview]))[0]
 
 @router.get("", response_model=InterviewPage)
@@ -276,5 +293,20 @@ async def submit(interview_id: UUID, db: TenantSession = Depends(get_tenant_sess
         resource_type='interview',
         resource_id=interview.id,
         metadata={"approval_scope": "whole_interview", "form_revision": form.version_number},
+    )
+    candidate = await db.get(Candidate, interview.candidate_id)
+    candidate_name = candidate.name if candidate else "a candidate"
+    await notify_many(
+        db,
+        user_ids=await reviewer_recipients(db, interview.tenant_id),
+        event=NotificationEvent.REVIEW_REQUESTED.value,
+        title="Interview awaiting review",
+        body=f"{user.full_name} submitted the interview with {candidate_name} for review.",
+        tenant_id=interview.tenant_id,
+        resource_type="interview",
+        resource_id=interview.id,
+        # The form revision is part of the key: a resubmission after a correction is a
+        # genuinely new thing to review, and must notify again.
+        dedupe_key=f"review.requested:{interview.id}:{form.version_number}",
     )
     await db.commit(); await db.refresh(interview); return (await _decorate(db, [interview]))[0]

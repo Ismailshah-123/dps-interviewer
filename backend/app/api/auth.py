@@ -16,6 +16,7 @@ from app.models.models import (
     Invitation,
     InvitationStatus,
     Membership,
+    NotificationEvent,
     Organization,
     OrgRole,
     PasswordResetToken,
@@ -26,6 +27,7 @@ from app.models.models import (
 from app.schemas.common import TokenPair, UserOut
 from app.services.audit import record_audit
 from app.services.auth import authenticate, create_user, issue_tokens, rotate_refresh_token
+from app.services.notifications import notify
 from app.services.security_tokens import hash_token
 from app.services.tenancy import ensure_membership
 
@@ -125,6 +127,24 @@ async def confirm_reset(body: PasswordResetConfirm, db: AsyncSession = Depends(g
     user.password_hash = hash_password(body.new_password); row.used_at = now
     await db.execute(RefreshSession.__table__.update().where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None)).values(revoked_at=now))
     await record_audit(db, actor_user_id=user.id, action='auth.password_reset_completed', resource_type='user', resource_id=user.id)
+    # ACCOUNT_SECURITY ignores notification preferences by design: someone who has muted
+    # notifications has not agreed to be kept unaware that their password changed, and an
+    # attacker holding a session must not be able to silence the warning about it. Every
+    # other session was just revoked above, so the owner will see this on their next
+    # sign-in even if they are not looking now.
+    await notify(
+        db,
+        user_id=user.id,
+        event=NotificationEvent.ACCOUNT_SECURITY.value,
+        title="Your password was changed",
+        body=(
+            "Your password was reset and all other sessions were signed out. "
+            "If this was not you, contact your administrator immediately."
+        ),
+        resource_type="user",
+        resource_id=user.id,
+        dedupe_key=f"account.security:password_reset:{row.id}",
+    )
     await db.commit(); return {'message':'Password reset completed'}
 
 @router.get('/me', response_model=UserOut)

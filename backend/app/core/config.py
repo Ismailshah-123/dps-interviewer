@@ -113,6 +113,32 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=os.environ.get("DPS_ENV_FILE", ".env") or None, env_file_encoding="utf-8", case_sensitive=False, extra="ignore")
 
 
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _require_async_driver(cls, value: str) -> str:
+        """Force a PostgreSQL URL onto the asyncpg driver.
+
+        Render, Heroku, Neon and Supabase all hand out "postgresql://..." (Render's
+        dashboard labels it Internal Database URL), and the obvious thing to do with it is
+        paste it straight into DATABASE_URL. SQLAlchemy maps a bare "postgresql://" to
+        psycopg2, which is synchronous, so create_async_engine then raises
+        "The asyncio extension requires an async driver" at import time -- the application
+        never finishes starting, and on Render that is a crash loop with a stack trace
+        rather than a message saying what is wrong.
+
+        The old "postgres://" scheme is handled too: SQLAlchemy removed it outright, so it
+        fails with "Can't load plugin", which names nothing the operator can act on.
+
+        Normalising here rather than at the engine means Alembic gets it as well; the
+        migration step runs before the server in the Render start command, so an
+        unnormalised URL would fail there first.
+        """
+        if value.startswith("postgres://"):
+            return "postgresql+asyncpg://" + value[len("postgres://") :]
+        if value.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + value[len("postgresql://") :]
+        return value
+
     @model_validator(mode="after")
     def validate_production_safety(self):
         # Deterministic providers return canned text. Allowing them outside automated tests would

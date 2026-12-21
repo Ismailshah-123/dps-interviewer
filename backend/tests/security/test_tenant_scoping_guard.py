@@ -33,6 +33,19 @@ TENANT_OWNED_MODELS = {
 
 # Routers still on the raw AsyncSession, with their current finding counts.
 # Phase 3 converts these one at a time; each conversion deletes a line here.
+# Routers whose rows are addressed to a PERSON rather than to an organization.
+#
+# A notification belongs to one recipient. Every query in such a router filters on
+# user_id == user.id, and because a user reaches an organization only through Membership,
+# filtering by the authenticated user is STRICTLY NARROWER than filtering by tenant: it
+# admits one inbox where tenant scoping would admit the whole school's. Waiving the tenant
+# check here is therefore not a relaxation.
+#
+# The waiver is not taken on trust. test_principal_scoped_routers_filter_by_the_caller
+# below proves the claim against the source, so a future query that drops the user_id
+# predicate fails even though this file exempts the router from the tenant rule.
+PRINCIPAL_SCOPED_ROUTERS = {"notifications.py"}
+
 LEGACY_UNSCOPED_ROUTERS = {
     # Measured, never estimated. Re-measured after every conversion.
     #
@@ -194,6 +207,11 @@ def test_tenant_owned_models_were_discovered():
 
 @pytest.mark.parametrize("path", _router_files(), ids=lambda p: p.name)
 def test_router_has_no_new_unscoped_queries(path):
+    if path.name in PRINCIPAL_SCOPED_ROUTERS:
+        pytest.skip(
+            f"{path.name} is scoped to the authenticated user, which is narrower than "
+            "tenant scoping; proven by test_principal_scoped_routers_filter_by_the_caller"
+        )
     findings = _scan(path)
     allowed = LEGACY_UNSCOPED_ROUTERS.get(path.name)
 
@@ -223,3 +241,60 @@ def test_legacy_list_only_names_real_routers():
     actual = {p.name for p in _router_files()}
     stale = set(LEGACY_UNSCOPED_ROUTERS) - actual
     assert not stale, f"LEGACY_UNSCOPED_ROUTERS names files that do not exist: {stale}"
+
+
+@pytest.mark.parametrize("name", sorted(PRINCIPAL_SCOPED_ROUTERS))
+def test_principal_scoped_routers_filter_by_the_caller(name):
+    """Every query in a principal-scoped router must be restricted to the caller.
+
+    This is what earns the exemption above. Without it, "scoped to the user" would be a
+    comment rather than a property, and a handler that forgot the predicate would expose
+    one user's inbox -- or, for the mark-read endpoint, let a caller clear notifications
+    belonging to somebody else.
+
+    The check is per function: any function that mentions a tenant-owned model must also
+    compare that model's user_id to the authenticated user.
+    """
+    path = API_DIR / name
+    tree = ast.parse(path.read_text())
+    offenders: list[str] = []
+
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        source = ast.dump(func)
+        touches_owned_model = any(f"attr='{m}'" in source or f"id='{m}'" in source
+                                  for m in TENANT_OWNED_MODELS)
+        # A function that only SERIALISES a row it was handed (_out) reads nothing and so
+        # cannot leak anything; the handler that fetched the row is where the predicate
+        # belongs. Require an actual statement builder before demanding one.
+        builds_a_query = any(
+            isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id in {"select", "update", "delete"})
+                or (isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"select", "update", "delete", "execute", "scalar", "scalars"})
+            )
+            for node in ast.walk(func)
+        )
+        if not (touches_owned_model and builds_a_query):
+            continue
+        # The predicate we require: <Model>.user_id == user.id
+        filters_by_caller = any(
+            isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Attribute)
+            and node.left.attr == "user_id"
+            and any(
+                isinstance(c, ast.Attribute) and c.attr == "id"
+                and isinstance(c.value, ast.Name) and c.value.id == "user"
+                for c in node.comparators
+            )
+            for node in ast.walk(func)
+        )
+        if not filters_by_caller:
+            offenders.append(f"{name}:{func.lineno} {func.name}()")
+
+    assert not offenders, (
+        "these handlers query notification rows without restricting them to the "
+        "authenticated user:\n  " + "\n  ".join(offenders)
+    )

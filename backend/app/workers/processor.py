@@ -24,6 +24,7 @@ from app.models.models import (
     InterviewFormFieldValue,
     InterviewStatus,
     InterviewTemplateVersion,
+    NotificationEvent,
     ProcessingJob,
     Recording,
     Summary,
@@ -33,6 +34,7 @@ from app.models.models import (
 from app.services.audit import record_audit
 from app.services.form_extraction_factory import get_form_extraction_provider
 from app.services.groq import GroqProviderError
+from app.services.notifications import notify
 from app.services.storage.factory import get_storage
 from app.services.summarization.factory import get_summarization_provider
 from app.services.summarization.prompt import clean_summary
@@ -324,6 +326,27 @@ class JobProcessor:
                     action = "processing.failed"
 
                     job_failed.labels(job.job_type).inc()
+
+                    # The interviewer is the person who has to do something about it.
+                    # No exception detail: the notification is read by a teacher, and a
+                    # provider error string can carry request ids and partial payloads.
+                    # The reason is already in the audit record for an administrator.
+                    if interview is not None and interview.interviewer_id is not None:
+                        await notify(
+                            db,
+                            user_id=interview.interviewer_id,
+                            event=NotificationEvent.AI_PROCESSING_FAILED.value,
+                            title="Interview processing failed",
+                            body=(
+                                "Automatic processing of this interview did not complete "
+                                "after several attempts. The recording is safe. An "
+                                "administrator can retry it."
+                            ),
+                            tenant_id=interview.tenant_id,
+                            resource_type="interview",
+                            resource_id=interview.id,
+                            dedupe_key=f"ai.processing_failed:{job.id}",
+                        )
 
                 await record_audit(
                     db,
@@ -946,6 +969,27 @@ class JobProcessor:
                 interview,
                 InterviewStatus.NEEDS_REVIEW.value,
             )
+
+            # Processing is done and the record is now waiting on a person. One
+            # notification rather than two: the interviewer does not need to hear about
+            # the transcript and then again about the form a moment later. Deliberately
+            # no transcript or summary text -- section 14 keeps confidential content out
+            # of notifications; the interview itself is one tap away.
+            if interview.interviewer_id is not None:
+                await notify(
+                    db,
+                    user_id=interview.interviewer_id,
+                    event=NotificationEvent.INTERVIEW_COMPLETED.value,
+                    title="Interview ready for your review",
+                    body=(
+                        "Transcription and the draft form are complete. "
+                        "Please review the record and submit it."
+                    ),
+                    tenant_id=interview.tenant_id,
+                    resource_type="interview",
+                    resource_id=interview.id,
+                    dedupe_key=f"interview.completed:{interview.id}",
+                )
 
             return
 

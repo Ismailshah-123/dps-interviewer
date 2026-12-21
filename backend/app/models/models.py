@@ -502,3 +502,106 @@ class Subscription(Base):
     grace_period_days: Mapped[int] = mapped_column(Integer, default=14)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc, onupdate=now_utc)
+
+
+# ---------------------------------------------------------------------------
+# Notifications (spec section 14)
+#
+# In-app first. Email is a later channel behind a configurable provider, which is why
+# delivery state is tracked per notification rather than assumed.
+#
+# The hard rule from the spec: "Do not let notification failure block core interview
+# operations." Everything here is written so a notification problem degrades to a missing
+# notification, never to a failed interview.
+# ---------------------------------------------------------------------------
+
+
+class NotificationEvent(StrEnum):
+    """The thirteen events spec section 14 requires."""
+
+    USER_INVITATION = "user.invitation"
+    INTERVIEW_ASSIGNED = "interview.assigned"
+    INTERVIEW_SCHEDULED = "interview.scheduled"
+    INTERVIEW_RESCHEDULED = "interview.rescheduled"
+    INTERVIEW_COMPLETED = "interview.completed"
+    TRANSCRIPTION_COMPLETED = "transcription.completed"
+    AI_PROCESSING_FAILED = "ai.processing_failed"
+    REVIEW_REQUESTED = "review.requested"
+    CORRECTION_REQUESTED = "review.correction_requested"
+    PRINCIPAL_APPROVED = "review.approved"
+    PRINCIPAL_REJECTED = "review.rejected"
+    REPORT_READY = "report.ready"
+    ACCOUNT_SECURITY = "account.security"
+
+
+class NotificationChannel(StrEnum):
+    IN_APP = "in_app"
+    EMAIL = "email"
+
+
+class NotificationStatus(StrEnum):
+    PENDING = "pending"      # queued for a channel that sends asynchronously
+    DELIVERED = "delivered"  # in-app notifications are delivered on creation
+    FAILED = "failed"
+    SUPPRESSED = "suppressed"  # the recipient's preferences turned this event off
+
+
+class Notification(Base):
+    """One notification for one recipient.
+
+    Carries a title and body only. A transcript, a summary or any interview content is
+    deliberately NOT stored here: spec section 14 forbids confidential transcripts in
+    ordinary notifications, and a notification row is the most widely-read row in the
+    system. The resource reference lets an authorised reader open the real record, where
+    the normal permission and tenant checks apply.
+    """
+
+    __tablename__ = "notifications"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    event: Mapped[str] = mapped_column(String(64), index=True)
+    channel: Mapped[str] = mapped_column(String(32), default=NotificationChannel.IN_APP.value)
+    status: Mapped[str] = mapped_column(String(32), default=NotificationStatus.DELIVERED.value, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    # Where the notification points. Opening it goes through the normal authorization, so
+    # a stale notification cannot become a back door into a record the reader lost access to.
+    resource_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Deduplication. The same event for the same recipient and resource collapses to one
+    # row, so a retried job cannot notify a principal five times about one submission.
+    dedupe_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc, index=True)
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_notification_user_dedupe"),
+        Index("ix_notification_inbox", "user_id", "read_at", "created_at"),
+        Index("ix_notification_retry", "status", "attempts"),
+    )
+
+
+class NotificationPreference(Base):
+    """A recipient's choice per event and channel.
+
+    Absence means "send it": a new event type reaches people without every user having to
+    opt in first. Security notifications ignore preferences entirely -- see
+    services/notifications.py.
+    """
+
+    __tablename__ = "notification_preferences"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    event: Mapped[str] = mapped_column(String(64))
+    channel: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc, onupdate=now_utc)
+    __table_args__ = (
+        UniqueConstraint("user_id", "event", "channel", name="uq_notification_pref"),
+    )
