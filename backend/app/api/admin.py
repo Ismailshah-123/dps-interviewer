@@ -49,8 +49,8 @@ async def audit(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)
 
 @router.post("/retention/purge-recordings")
 async def purge_recordings(dry_run: bool = True, admin: User = Depends(require_roles(Role.ADMIN.value))):
-    result = await purge_old_recordings(dry_run=dry_run)
-    return result
+    # Attribute the deletion audit events to the administrator who triggered the purge.
+    return await purge_old_recordings(dry_run=dry_run, actor_user_id=admin.id)
 
 
 @router.post("/jobs/{job_id}/retry")
