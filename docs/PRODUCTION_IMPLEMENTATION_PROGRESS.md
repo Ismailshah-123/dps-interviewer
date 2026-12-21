@@ -19,7 +19,7 @@ been built.
 |---|---|---|
 | **0 — Audit** | Repository and architecture audit | ✅ **Complete** |
 | 1 — Core backend hardening | DB, migrations, auth, authz, tenant foundations, config | 🟨 Tenant foundations done; migrations now testable |
-| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | 🟨 **Schema + enforcement mechanism built; routers NOT converted** |
+| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | 🟨 Schema, enforcement and all routers done; RBAC still role-name based |
 | 3 — Interview workflow | Lifecycle, scheduling, assignment, templates | ⬜ Not started (pre-existing code untouched) |
 | 4 — Recording, storage, workers | Reliability, retention, retry | 🟨 One retention bug fixed; rest not started |
 | 5 — AI processing | Transcription, Urdu eval, summaries, failure recovery | 🟨 Model tier fixed; Urdu evaluation **blocked** |
@@ -37,33 +37,38 @@ been built.
 |---|---|---|
 | 1 — Expand | 6 tenancy tables, nullable `tenant_id` on 15 tables, `branch_id` on interviews | ✅ Done, migration `c1d2e3f40001`, reversible round trip verified |
 | 2 — Backfill | One default org/school/branch, all rows attributed, Membership per user from legacy role | ✅ Done, migration `c1d2e3f40002`, 9 tests |
-| 3 — Enforce | `TenantSession`, tenant resolution, static CI guard | 🟨 **Mechanism built and proven. 84 router call sites still unconverted.** |
+| 3 — Enforce | `TenantSession`, tenant resolution, static CI guard | ✅ **All 11 routers converted.** Cross-tenant HTTP journey tests still to write |
 | 4 — Contract | `NOT NULL`, tenant-first indexes, drop `User.role` | ⬜ Blocked on phase 3 finishing |
 | 5 — RLS | PostgreSQL row-level security | ⬜ Deferred by design |
 
-### Router conversion — 8 of 11 done
+### Router conversion — **11 of 11 done** ✅
 
 The baseline was corrected during session 2. The first measurement of 84 was too low:
 teaching the guard to look inside aggregates (`select(func.count(Model.id))`) and to read
 parameter **annotations** rather than variable names found 20 more. True baseline: **104**.
 
-| Router | Remaining | State |
-|---|---|---|
-| `summaries.py` | 0 | ✅ converted |
-| `candidates.py` | 0 | ✅ converted |
-| `users.py` | 0 | ✅ global-only by design |
-| `processing.py` | 0 | ✅ converted |
-| `reviews.py` | 0 | ✅ converted |
-| `templates.py` | 0 | ✅ converted |
-| `transcripts.py` | 0 | ✅ converted |
-| `recordings.py` | 0 | ✅ converted, with tenant-prefixed storage keys |
-| `interviews.py` | 18 | ✅ **converted** — all queries flow through `_scoped()`, which applies the tenant predicate. The 18 are bare `select(Interview)` calls the guard cannot prove safe by inspection, kept counted on purpose |
-| `forms.py` | 14 | ⬜ not converted |
-| `admin.py` | 34 | ⬜ not converted |
-| **Total** | **66** | from 104 |
+**Every router now takes a `TenantSession`.** Findings fell from 104 to 26.
 
-Convert a router to `Depends(get_tenant_session)`, then delete its line from
-`LEGACY_UNSCOPED_ROUTERS` — the guard will tell you when it is clean.
+| Router | Findings | State |
+|---|---|---|
+| `summaries.py` | 0 | ✅ |
+| `candidates.py` | 0 | ✅ |
+| `users.py` | 0 | ✅ global-only by design |
+| `processing.py` | 0 | ✅ |
+| `reviews.py` | 0 | ✅ |
+| `templates.py` | 0 | ✅ shared platform templates stay readable |
+| `transcripts.py` | 0 | ✅ |
+| `recordings.py` | 0 | ✅ plus tenant-prefixed storage keys |
+| `forms.py` | 0 | ✅ |
+| `admin.py` | 8 | ✅ converted — three multi-entity selects carrying `.where(db.tenant_clause(...))` |
+| `interviews.py` | 18 | ✅ converted — all statements flow through `_scoped()` |
+| **Total** | **26** | from 104 |
+
+**The remaining 26 are not unscoped.** They are multi-entity or helper-routed statements
+whose tenant predicate is applied by a chained `.where(db.tenant_clause(...))` or inside
+`_scoped()`, which an AST scan cannot follow. They stay counted rather than exempted: a
+security guard should prefer a false positive to a false negative, and an exemption
+written today is a blind spot tomorrow.
 
 **Do not run phase 4 until this reaches zero and the cross-tenant journey tests exist.**
 
@@ -180,10 +185,13 @@ Verified through the Render connector, not assumed.
 1. **Get the demo back up** — decide the database (external free Postgres recommended),
    set `DATABASE_URL`, set the health check path, delete the 8 dead services.
    **Still the only thing blocking a working demo.**
-2. **Convert the last two routers** — `forms.py` (14) and `admin.py` (34).
-3. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
-   endpoints, not just `TenantSession`.
-4. **Then** phase 4 (`NOT NULL` + tenant-first indexes), gated on 2 and 3.
+2. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
+   endpoints with two seeded schools, not just `TenantSession` in isolation. This is the
+   acceptance gate for phase 4.
+3. **Then** phase 4 (`NOT NULL` + tenant-first indexes, drop the deprecated `User.role`),
+   gated on 2.
+4. Remaining independent items: rate limiting (MISS-2), scheduled retention worker
+   (MISS-4), audit logs append-only (SEC-3), permission registry (PART-1).
 
 Independent of all the above, still open: rate limiting (MISS-2) and the scheduled
 retention worker (MISS-4).

@@ -2,11 +2,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
-from app.db.session import get_db
+from app.api.deps import get_current_user, get_tenant_session
+from app.db.tenant_session import TenantSession
 from app.models.models import (
     Candidate,
     Interview,
@@ -29,21 +27,21 @@ async def access(interview_id, db, user):
 
 
 @router.get("/{interview_id}", response_model=FormOut)
-async def get_form(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def get_form(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     await access(interview_id, db, user)
-    form = await db.scalar(select(InterviewForm).where(InterviewForm.interview_id == interview_id))
+    form = await db.scalar(db.select(InterviewForm).where(InterviewForm.interview_id == interview_id))
     if not form: raise HTTPException(status_code=404, detail="Form not ready")
-    fields = (await db.scalars(select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form.id).order_by(InterviewFormFieldValue.field_id))).all()
+    fields = (await db.scalars(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form.id).order_by(InterviewFormFieldValue.field_id))).all()
     return FormOut.model_validate({**form.__dict__, "fields":[FormFieldOut.model_validate(f) for f in fields]})
 
 @router.patch("/{form_id}/fields/{field_id}", response_model=FormFieldOut)
-async def update_field(form_id: UUID, field_id: str, body: FormFieldUpdate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def update_field(form_id: UUID, field_id: str, body: FormFieldUpdate, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     form = await db.get(InterviewForm, form_id)
     if not form: raise HTTPException(status_code=404, detail="Form not found")
     interview = await db.get(Interview, form.interview_id)
     assert_interview_access(interview, user)
     assert_can_edit_interview(interview, user)
-    field = await db.scalar(select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
+    field = await db.scalar(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
     if not field: raise HTTPException(status_code=404, detail="Field not found")
     text = body.value.get("text")
     if not isinstance(text, str) or len(text) > 20000:
@@ -53,27 +51,27 @@ async def update_field(form_id: UUID, field_id: str, body: FormFieldUpdate, db: 
     await db.commit(); await db.refresh(field); return field
 
 @router.post("/{form_id}/fields/{field_id}/confirm", response_model=FormFieldOut)
-async def confirm_field(form_id: UUID, field_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def confirm_field(form_id: UUID, field_id: str, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     form = await db.get(InterviewForm, form_id)
     if not form: raise HTTPException(status_code=404, detail="Form not found")
     interview = await db.get(Interview, form.interview_id)
     assert_interview_access(interview, user)
     assert_can_edit_interview(interview, user)
-    field = await db.scalar(select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
+    field = await db.scalar(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form_id, InterviewFormFieldValue.field_id == field_id))
     if not field: raise HTTPException(status_code=404, detail="Field not found")
     field.review_status = "reviewed"; field.updated_by = user.id
     await record_audit(db, actor_user_id=user.id, action="form.field_confirmed", resource_type="form_field", resource_id=field.id, metadata={"field_id": field_id})
     await db.commit(); await db.refresh(field); return field
 
 @router.get("/{interview_id}/pdf")
-async def pdf(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def pdf(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     interview = await access(interview_id, db, user)
-    form = await db.scalar(select(InterviewForm).where(InterviewForm.interview_id == interview_id))
+    form = await db.scalar(db.select(InterviewForm).where(InterviewForm.interview_id == interview_id))
     if not form: raise HTTPException(status_code=404, detail="Form not ready")
     candidate = await db.get(Candidate, interview.candidate_id)
     template = await db.get(InterviewTemplateVersion, form.template_version_id)
     fields = []
-    values = {f.field_id:f for f in (await db.scalars(select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form.id))).all()}
+    values = {f.field_id:f for f in (await db.scalars(db.select(InterviewFormFieldValue).where(InterviewFormFieldValue.form_id == form.id))).all()}
     for spec in template.fields:
         item = values.get(spec["id"])
         fields.append({"field_id": spec["id"], "label": spec.get("label", spec["id"]), "section": spec.get("section"),
@@ -88,7 +86,7 @@ async def pdf(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User
             "finalized_at": interview.finalized_at.strftime("%Y-%m-%d %H:%M UTC") if interview.finalized_at else None}
     await record_audit(db, actor_user_id=user.id, action="form.exported", resource_type="interview", resource_id=interview.id, metadata={"format":"pdf"})
     await db.commit()
-    summary = await db.scalar(select(Summary).where(Summary.interview_id == interview.id))
+    summary = await db.scalar(db.select(Summary).where(Summary.interview_id == interview.id))
     additional_conversation = (summary.data or {}).get("additional_conversation", []) if summary else []
     data = InterviewPDFGenerator().generate(
         "DPS Interview Assessment",

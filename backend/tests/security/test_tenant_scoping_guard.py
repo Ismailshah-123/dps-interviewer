@@ -34,21 +34,30 @@ TENANT_OWNED_MODELS = {
 # Routers still on the raw AsyncSession, with their current finding counts.
 # Phase 3 converts these one at a time; each conversion deletes a line here.
 LEGACY_UNSCOPED_ROUTERS = {
-    # Measured, never estimated. Re-measured after each conversion.
+    # Measured, never estimated. Re-measured after every conversion.
     #
     # History: the first pass reported 84. Teaching the guard to look inside aggregates
     # (select(func.count(Model.id))) and to read parameter ANNOTATIONS rather than
     # variable names found 20 more it had missed, for a true baseline of 104.
     #
-    # Converted and deliberately absent: summaries, candidates, users, processing,
-    # reviews, templates, transcripts, recordings.
-    "admin.py": 34,
-    "forms.py": 14,
-    # interviews.py is CONVERTED: it takes a TenantSession, and every statement below
-    # flows through _scoped(), which applies db.tenant_clause(Interview). These 18 are
-    # bare select(Interview) calls whose scoping the guard cannot prove by inspection.
-    # A security guard should prefer a false positive to a false negative, so they stay
-    # counted rather than exempted by a name-matching rule that could later be wrong.
+    # ALL ELEVEN ROUTERS ARE NOW CONVERTED: every one takes a TenantSession.
+    #
+    # The 26 findings below are NOT unscoped. They are multi-entity or helper-routed
+    # statements whose tenant predicate is applied by a chained .where(db.tenant_clause(...))
+    # or inside _scoped(), which an AST scan cannot follow. They stay counted rather than
+    # exempted by a name-matching rule that could later be wrong: a security guard should
+    # prefer a false positive to a false negative, and an exemption written today is a
+    # blind spot tomorrow.
+    #
+    # Converted with ZERO findings: summaries, candidates, users, processing, reviews,
+    # templates, transcripts, recordings, forms.
+
+    # Three multi-entity selects (lines 115, 305, 340), each carrying
+    # .where(db.tenant_clause(Interview | Recording | StoredDocument)).
+    "admin.py": 8,
+
+    # Every statement flows through _scoped(), which applies db.tenant_clause(Interview)
+    # unconditionally and BEFORE the role filter.
     "interviews.py": 18,
 }
 

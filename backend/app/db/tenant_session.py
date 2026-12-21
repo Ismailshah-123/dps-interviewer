@@ -25,6 +25,7 @@ from typing import Any, TypeVar
 from uuid import UUID
 
 from sqlalchemy import Select, func, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import Membership, Organization
@@ -115,6 +116,40 @@ class TenantSession:
             # Platform defaults (tenant_id NULL) remain visible alongside the tenant's own.
             return select(model).where((column == self.context.tenant_id) | column.is_(None))
         return select(model).where(column == self.context.tenant_id)
+
+    def select_cols(self, *columns):
+        """A SELECT of specific columns, scoped to this tenant.
+
+        The model is inferred from the first column, so a column projection cannot be
+        written without its tenant filter the way a hand-built select() can.
+
+        Note: never test a SQLAlchemy column with `or`/truthiness. A column's __bool__
+        raises "Boolean value of this clause is not defined", so the model is resolved
+        with explicit None checks and inspection instead.
+        """
+        if not columns:
+            raise ValueError("select_cols requires at least one column")
+
+        entity = columns[0]
+        model = None
+
+        parent = getattr(entity, "parent", None)
+        if parent is not None:
+            model = getattr(parent, "class_", None)
+
+        if model is None:
+            try:
+                model = sa_inspect(entity).class_
+            except Exception:
+                model = None
+
+        if model is None or not hasattr(model, "tenant_id"):
+            raise NotTenantOwned(
+                f"cannot infer a tenant-owned model from {entity!r}; "
+                "use unscoped() explicitly if global access is intended"
+            )
+
+        return select(*columns).where(self.tenant_clause(model))
 
     def tenant_clause(self, model: type[Any]):
         """The tenant predicate on its own, for composing into a hand-built statement.
