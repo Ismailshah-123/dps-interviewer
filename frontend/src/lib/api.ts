@@ -1,6 +1,12 @@
 
 import type {
   AdminJob,
+  CreatedInvitation,
+  Invitation,
+  MyOrganization,
+  OrgRole,
+  Organization,
+  OrganizationUpdate,
   AppMeta,
   AuditEntry,
   Candidate,
@@ -303,4 +309,23 @@ export const api = {
     const body = await res.json()
     return (res.ok ? body : body.detail) as { status: string; checks: Record<string, { status: string; provider?: string; model?: string; error?: string }> }
   },
+  // --- Organization, branches and invitations ---
+
+  myOrganization: () => request<MyOrganization>('/organizations/me'),
+
+  updateOrganization: (body: OrganizationUpdate) =>
+    request<Organization>('/organizations/me', { method: 'PATCH', body }),
+
+  createBranch: (body: { school_id: string; name: string; address?: string | null }) =>
+    request<{ id: string; school_id: string; name: string }>('/organizations/me/branches', { method: 'POST', body }),
+
+  invitations: () => request<{ items: Invitation[] }>('/organizations/me/invitations'),
+
+  /** The response carries the plaintext token ONCE. There is no endpoint to read it again. */
+  createInvitation: (body: { email: string; role: OrgRole; branch_id?: string | null }) =>
+    request<CreatedInvitation>('/organizations/me/invitations', { method: 'POST', body }),
+
+  revokeInvitation: (id: string) =>
+    request<{ id: string; status: string }>(`/organizations/me/invitations/${id}/revoke`, { method: 'POST' }),
+
 }

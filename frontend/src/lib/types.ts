@@ -322,3 +322,72 @@ export interface AppMeta {
   external_ai: string[]
   upload: { max_bytes: number; allowed_mime_types: string[] }
 }
+
+// --- Organization, branches and invitations (multi-tenancy) ---
+
+/** The six roles of the tenancy model. Distinct from the legacy global `Role`. */
+export type OrgRole = 'super_admin' | 'school_admin' | 'principal' | 'hr_manager' | 'interviewer' | 'reviewer'
+
+export interface SchoolSummary {
+  id: string
+  name: string
+  is_active: boolean
+}
+
+export interface BranchSummary {
+  id: string
+  school_id: string
+  name: string
+  address: string | null
+  is_active: boolean
+}
+
+export interface Organization {
+  id: string
+  name: string
+  slug: string
+  status: string
+  primary_color: string | null
+  secondary_color: string | null
+  contact_email: string | null
+  contact_phone: string | null
+  recording_retention_days: number | null
+  report_retention_days: number | null
+  logo_storage_key: string | null
+}
+
+/** `GET /organizations/me` -- the organization plus the caller's place in it. */
+export interface MyOrganization extends Organization {
+  schools: SchoolSummary[]
+  branches: BranchSummary[]
+  role: OrgRole
+  branch_scope: string | null
+}
+
+export interface OrganizationUpdate {
+  name?: string
+  primary_color?: string | null
+  secondary_color?: string | null
+  contact_email?: string | null
+  contact_phone?: string | null
+  recording_retention_days?: number | null
+  report_retention_days?: number | null
+}
+
+export interface Invitation {
+  id: string
+  email: string
+  role: OrgRole
+  status: 'pending' | 'accepted' | 'revoked' | 'expired'
+  expires_at: string
+  accepted_at: string | null
+}
+
+/** The plaintext token is returned ONCE, on creation, and can never be read again. */
+export interface CreatedInvitation {
+  id: string
+  email: string
+  role: OrgRole
+  expires_at: string
+  token: string
+}

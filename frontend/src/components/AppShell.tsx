@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
-import { ClipboardCheck, FileClock, GraduationCap, HardDrive, LayoutDashboard, LogOut, Menu, Mic, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react'
+import { Building2, ClipboardCheck, FileClock, GraduationCap, HardDrive, LayoutDashboard, LogOut, Menu, Mic, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -23,6 +23,7 @@ export const NAV: NavItem[] = [
   { to: '/candidates', label: 'Candidates', icon: GraduationCap, roles: ['administrator', 'interviewer', 'reviewer', 'principal'] },
   { to: '/interviews', label: 'Interviews', icon: Mic, roles: ['administrator', 'interviewer'] },
   { to: '/reviews', label: 'Review queue', icon: ClipboardCheck, roles: ['administrator', 'reviewer', 'principal'] },
+  { to: '/school/settings', label: 'School settings', icon: Building2, roles: ['administrator'] },
   { to: '/admin/users', label: 'Staff accounts', icon: Users, roles: ['administrator'] },
   { to: '/admin/storage', label: 'Storage library', icon: HardDrive, roles: ['administrator'] },
   { to: '/admin/templates', label: 'Templates', icon: ScrollText, roles: ['administrator'] },
