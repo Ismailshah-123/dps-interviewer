@@ -143,6 +143,7 @@ class TranscriptOut(ORMModel):
     model_version: str | None
     processing_seconds: int | None
     created_at: datetime
+    quality_warning: str | None = None
     segments: list[TranscriptSegmentOut] = []
 
 class SummaryOut(ORMModel):

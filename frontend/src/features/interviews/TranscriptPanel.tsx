@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Headphones, Pencil, Search } from 'lucide-react'
+import { AlertTriangle, Headphones, Pencil, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -141,6 +141,22 @@ export function TranscriptPanel({ interview, editable }: { interview: Interview;
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {t.quality_warning && (
+          // Placed above the audio player, not below the transcript: a reviewer who
+          // scrolls straight to the text must meet this first. The standing caution in
+          // the description is easy to stop seeing; this appears only when something
+          // was actually detected, which is what makes it worth reading.
+          <div
+            role="alert"
+            className="flex gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <div>
+              <p className="font-medium">This transcript may be unreliable</p>
+              <p className="mt-1 text-muted-foreground">{t.quality_warning}</p>
+            </div>
+          </div>
+        )}
         <AuthorizedAudio interviewId={interview.id} audioRef={audioRef} />
         <div className="relative max-w-sm">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />

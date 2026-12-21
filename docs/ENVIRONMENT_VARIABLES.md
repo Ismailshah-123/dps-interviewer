@@ -44,7 +44,9 @@ it sets nothing.
 | `GROQ_SUMMARY_MAX_TOKENS` | `int` | `4096` |  |
 | `GROQ_SUMMARY_MODEL` | `str` | `openai/gpt-oss-120b` |  |
 | `GROQ_SUMMARY_TIMEOUT_SECONDS` | `int` | `180` |  |
+| `GROQ_TRANSCRIPTION_LANGUAGE` | `str | None` | `None` |  |
 | `GROQ_TRANSCRIPTION_MODEL` | `str` | `whisper-large-v3` |  |
+| `GROQ_TRANSCRIPTION_PROMPT` | `str | None` | `Admission interview at a school in Pakistan. The conversation moves between Urdu and English. اردو کو اردو رسم الخط میں لکھیں اور English words کو Latin letters میں رکھیں۔` |  |
 | `GROQ_TRANSCRIPTION_TIMEOUT_SECONDS` | `int` | `300` |  |
 | `INLINE_WORKER_ENABLED` | `bool` | `False` |  |
 | `MAX_PAGE_LIMIT` | `int` | `100` |  |
@@ -82,6 +84,7 @@ it sets nothing.
 | `STORAGE_PROVIDER` | `str` | `local` |  |
 | `STORAGE_ROOT` | `str` | `./storage` |  |
 | `SUMMARIZATION_PROVIDER` | `str` | `unavailable` |  |
+| `TRANSCRIPT_REPETITION_FLAG_RATIO` | `float` | `0.34` |  |
 | `TRANSCRIPT_RETENTION_DAYS` | `int` | `365` |  |
 | `TRANSCRIPTION_PROVIDER` | `str` | `unavailable` |  |
 | `TRUST_FORWARDED_FOR` | `bool` | `True` |  |

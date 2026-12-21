@@ -19,6 +19,10 @@ class TranscriptionResult:
     model_version: str | None
     segments: list[TranscriptionSegment]
     processing_seconds: int | None
+    # Set when the transcript looks unreliable and a person should read it before the
+    # form draft is trusted. None means no concern was detected -- NOT that the
+    # transcript is correct, which no automatic check can establish.
+    quality_warning: str | None = None
 
 class TranscriptionProvider:
     name = "base"

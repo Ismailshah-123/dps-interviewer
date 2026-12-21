@@ -179,6 +179,12 @@ export interface Transcript {
   model_version: string | null
   processing_seconds: number | null
   created_at: string
+  /**
+   * Set when an automatic check suggests the recognition may have failed -- today, the
+   * Whisper repetition loop. null means nothing was detected, NOT that the transcript
+   * is correct.
+   */
+  quality_warning: string | null
   segments: TranscriptSegment[]
 }
 

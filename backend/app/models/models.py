@@ -221,6 +221,11 @@ class Transcript(Base):
     model_name: Mapped[str] = mapped_column(String(150))
     model_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     processing_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set when an automatic check suggests the transcript may be unreliable -- today, the
+    # Whisper repetition failure. Null means no concern was detected, NOT that the
+    # transcript is correct. Shown to the reviewer, because a warning the reviewer never
+    # sees is the same as no warning at all.
+    quality_warning: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc, onupdate=now_utc)
 

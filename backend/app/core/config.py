@@ -41,6 +41,36 @@ class Settings(BaseSettings):
     groq_summary_model: str = "openai/gpt-oss-120b"
     groq_max_audio_bytes: int = 26_214_400
     groq_transcription_timeout_seconds: int = 300
+    # Language hint. DELIBERATELY EMPTY, and it should normally stay that way.
+    #
+    # Groq documents that setting `language` "improves accuracy and latency", which is
+    # true for audio in ONE language and actively harmful here. A DPS admission interview
+    # switches between Urdu and English inside a single sentence; pinning the request to
+    # "ur" pushes English answers into Urdu transliteration, and pinning it to "en" does
+    # the reverse. Left empty, Whisper detects the language itself and keeps code-switched
+    # speech closer to what was actually said.
+    #
+    # Set it only for a recording known to be entirely in one language.
+    groq_transcription_language: str | None = None
+    # Whisper's prompt biases spelling and STYLE, not content (Groq caps it at 224
+    # tokens). Groq's own guidance is to write the prompt in the same language as the
+    # audio, so for bilingual audio this prompt is itself bilingual: it demonstrates the
+    # wanted output shape -- Urdu in Urdu script, English words left in Latin letters --
+    # rather than describing it.
+    #
+    # It carries no candidate names, no school-specific facts and no question wording. A
+    # prompt is a decoding bias: anything suggestive in it can appear in the transcript as
+    # if it had been spoken, which in an admission record would be fabricated evidence.
+    groq_transcription_prompt: str | None = (
+        "Admission interview at a school in Pakistan. The conversation moves between "
+        "Urdu and English. اردو کو اردو رسم الخط میں لکھیں اور English words کو Latin "
+        "letters میں رکھیں۔"
+    )
+    # A Whisper decoder that loses its footing emits the same phrase over and over. It is
+    # the documented failure mode on lower-resource languages and it produces fluent,
+    # confident nonsense rather than an error. Above this share of repeated segments the
+    # transcript is flagged for a human instead of being presented as a clean result.
+    transcript_repetition_flag_ratio: float = 0.34
     groq_summary_timeout_seconds: int = 180
     groq_summary_max_tokens: int = 4096
     form_extraction_provider: str = "groq"

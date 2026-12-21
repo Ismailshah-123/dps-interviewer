@@ -34,9 +34,19 @@ class GroqTranscriptionProvider(TranscriptionProvider):
         form = {
             "model": self.model_name,
             "response_format": "verbose_json",
+            # Groq recommends the default of 0, and it matters more here than usual:
+            # a higher temperature raises the chance of the decoder inventing fluent
+            # text when the audio is unclear, which in an admission record is worse
+            # than a gap.
             "temperature": "0",
             "timestamp_granularities[]": "segment",
         }
+        # Both are omitted unless configured. See config.py for why a language hint is
+        # the wrong default for bilingual Urdu/English interviews.
+        if settings.groq_transcription_language:
+            form["language"] = settings.groq_transcription_language
+        if settings.groq_transcription_prompt:
+            form["prompt"] = settings.groq_transcription_prompt
         started = time.monotonic()
         ai_requests.labels(self.name, "transcription", self.model_name).inc()
         try:
@@ -81,7 +91,39 @@ class GroqTranscriptionProvider(TranscriptionProvider):
             model_version=self.model_version,
             segments=segments,
             processing_seconds=elapsed,
+            quality_warning=detect_quality_warning(segments),
         )
+
+
+def detect_quality_warning(segments: list[TranscriptionSegment]) -> str | None:
+    """Flag a transcript that shows the Whisper repetition failure.
+
+    When Whisper loses the thread -- most often on lower-resource languages, which for
+    this application means the Urdu passages -- it does not error. It emits the same
+    phrase again and again, fluently and with confident timestamps. Downstream, the form
+    extractor reads that as genuine speech and drafts answers from it, and a reviewer
+    skimming a plausible-looking form has no signal that anything went wrong.
+
+    So the check is deliberately crude and cheap: repeated segment text. It cannot tell
+    whether a transcript is CORRECT -- nothing automatic can -- it only catches the one
+    failure that produces confident nonsense. A warning means "a person should read this
+    before trusting the draft", never "this is wrong".
+    """
+    meaningful = [s.text.strip().lower() for s in segments if len(s.text.strip()) > 8]
+    if len(meaningful) < 6:
+        # Too short to judge: a genuinely repetitive exchange ("yes", "yes") would trip
+        # a ratio test on a handful of segments.
+        return None
+    unique = len(set(meaningful))
+    repeated_share = 1 - (unique / len(meaningful))
+    if repeated_share >= settings.transcript_repetition_flag_ratio:
+        return (
+            f"{repeated_share:.0%} of transcript segments repeat earlier text. This can "
+            "indicate a speech-recognition failure rather than genuine repetition. "
+            "Please read the transcript against the recording before relying on the "
+            "drafted form."
+        )
+    return None
 
 
 def _content_type(path: Path) -> str:

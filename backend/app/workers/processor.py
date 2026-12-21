@@ -535,6 +535,7 @@ class JobProcessor:
                 model_name=provider.model_name,
                 model_version=provider.model_version,
                 processing_seconds=result.processing_seconds,
+                quality_warning=result.quality_warning,
             )
 
             db.add(transcript)
