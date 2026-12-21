@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+
 class Evidence(BaseModel):
     segment_sequence: int | None = None
     start_seconds: float | None = None

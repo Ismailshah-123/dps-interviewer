@@ -1,0 +1,164 @@
+# Render blueprint.
+#
+# Audit finding MISS-8: service configuration existed only in the Render dashboard, so it
+# could not be reviewed in a pull request, diffed, or reproduced in a second environment.
+# This file is that configuration, under version control.
+#
+# Applying it is a DELIBERATE act (Render dashboard -> Blueprints -> New Blueprint
+# Instance). Committing it changes nothing on its own, which is the point: spec section 26
+# requires that a production deployment never happen as a side effect of local work.
+#
+# sync: false marks every value an operator must set by hand. Secrets are never committed,
+# and a blueprint that silently supplied a blank secret would be worse than one that asks.
+
+services:
+  - type: web
+    name: dps-interviewer-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install poetry && poetry install --only main --no-root
+    # Migrations run before the server accepts traffic. A failing migration therefore
+    # takes the deploy down rather than serving against a schema the code does not expect.
+    startCommand: poetry run alembic upgrade head && poetry run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # Render could not previously tell a wedged instance from a healthy one.
+    healthCheckPath: /api/v1/health/ready
+    autoDeployTrigger: commit
+    branch: main
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: AUTO_CREATE_SCHEMA
+        value: "false"          # production schema changes go through migrations only
+      - key: EXPOSE_DEMO_RESET_TOKEN
+        value: "false"          # returns a live reset token in the response body
+      - key: INLINE_WORKER_ENABLED
+        value: "true"           # a dedicated worker service is a paid plan; see below
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: TRUST_FORWARDED_FOR
+        value: "true"           # correct BEHIND Render's proxy; wrong if exposed directly
+      - key: STORAGE_PROVIDER
+        value: r2               # NOT local: Render's filesystem is ephemeral
+      - key: TRANSCRIPTION_PROVIDER
+        value: groq
+      - key: SUMMARIZATION_PROVIDER
+        value: groq
+      - key: FORM_EXTRACTION_PROVIDER
+        value: groq
+      - key: GROQ_TRANSCRIPTION_MODEL
+        value: whisper-large-v3
+      - key: GROQ_SUMMARY_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_FORM_MODEL
+        value: openai/gpt-oss-120b
+      # Retention deletes institutional records, so it stays off until the school
+      # administrator has signed off the windows. See docs/ADMIN_GUIDE.md.
+      - key: RETENTION_SCHEDULER_ENABLED
+        value: "false"
+      # Secrets and deployment-specific values. Every one must be set by an operator.
+      - key: SECRET_KEY
+        sync: false
+      # DATABASE_URL: link it from the database rather than pasting the string, so the
+      # password is never copied through a terminal, a chat window or this file. In the
+      # Render dashboard: Environment -> Add from Database -> pick the database ->
+      # property "Internal Connection String". Render then rotates it with the database.
+      # Any PostgreSQL scheme is accepted: Settings._require_async_driver rewrites
+      # postgresql:// and postgres:// onto the asyncpg driver, because create_async_engine
+      # rejects both ("No module named 'psycopg2'") and that error names neither cause
+      # nor fix.
+      - key: DATABASE_URL
+        sync: false
+      - key: DEFAULT_ADMIN_PASSWORD
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_BUCKET_NAME
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      # NOTE: the live service has a stray R2_ENDPOINT. The code reads R2_ENDPOINT_URL and
+      # falls back to https://<account-id>.r2.cloudflarestorage.com, so R2_ENDPOINT does
+      # nothing. It is deliberately absent here.
+
+  - type: web
+    name: dps-interviewer-web
+    runtime: static
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: commit
+    branch: main
+    routes:
+      # Single-page app: every unmatched path serves the shell and React routes it.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+
+# NOT DEFINED HERE, deliberately:
+#
+#   databases:  Two reasons, and the second is the one that would bite today.
+#
+#               Render's FREE PostgreSQL expires 30 days after creation and is then
+#               DELETED along with its snapshots. That has already taken this deployment
+#               down twice. docs/BACKUP_AND_RESTORE.md recommends an external provider
+#               whose free tier does not expire.
+#
+#               A Render account may hold only ONE active free database. The current one
+#               is dps-interviewer-db (dpg-dckmgi9ksfps73eq1ihg-a, Oregon, PostgreSQL 16,
+#               expires 2027-01-20). Declaring a database here would make Render try to
+#               create a SECOND one on the next sync, which the API refuses with
+#               "cannot have more than one active free tier database" -- so the blueprint
+#               would fail as a whole, taking the service definitions with it.
+#
+#               On a paid plan, add and link it in one step:
+#
+#                 databases:
+#                   - name: dps-interviewer-db
+#                     plan: basic_256mb
+#                     region: oregon
+#                     postgresMajorVersion: "16"
+#
+#               and replace the DATABASE_URL entry above with:
+#
+#                 - key: DATABASE_URL
+#                   fromDatabase:
+#                     name: dps-interviewer-db
+#                     property: connectionString
+#
+#   worker:     A dedicated background worker is a paid service. INLINE_WORKER_ENABLED
+#               above runs the same loop inside the web service. The consequence is
+#               recorded in docs/PRODUCTION_ARCHITECTURE.md: a free instance sleeps when
+#               idle, so processing pauses until the next request. Jobs are durable rows,
+#               so they are late rather than lost. To move to a dedicated worker, add:
+#
+#                 - type: worker
+#                   name: dps-interviewer-worker
+#                   runtime: python
+#                   rootDir: backend
+#                   buildCommand: pip install poetry && poetry install --only main --no-root
+#                   startCommand: poetry run python -m app.workers.runner
+#
+#               and set INLINE_WORKER_ENABLED=false on the web service, so the two do not
+#               both process the queue.

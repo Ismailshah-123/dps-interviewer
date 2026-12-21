@@ -28,7 +28,7 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_TRANSCRIPTION_MODEL: ${GROQ_TRANSCRIPTION_MODEL:-whisper-large-v3}
       GROQ_SUMMARY_MODEL: ${GROQ_SUMMARY_MODEL:-openai/gpt-oss-120b}
-      GROQ_FORM_MODEL: ${GROQ_FORM_MODEL:-qwen/qwen3.8-27b}
+      GROQ_FORM_MODEL: ${GROQ_FORM_MODEL:-openai/gpt-oss-120b}
       CORS_ORIGINS: http://localhost:5173
       METRICS_ENABLED: "true"
     volumes:
@@ -54,7 +54,7 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_TRANSCRIPTION_MODEL: ${GROQ_TRANSCRIPTION_MODEL:-whisper-large-v3}
       GROQ_SUMMARY_MODEL: ${GROQ_SUMMARY_MODEL:-openai/gpt-oss-120b}
-      GROQ_FORM_MODEL: ${GROQ_FORM_MODEL:-qwen/qwen3.8-27b}
+      GROQ_FORM_MODEL: ${GROQ_FORM_MODEL:-openai/gpt-oss-120b}
     volumes:
       - audio_data:/data/storage
     depends_on:

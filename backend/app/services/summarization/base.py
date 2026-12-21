@@ -1,5 +1,5 @@
-from pathlib import Path
 from app.schemas.ai import StructuredSummary
+
 
 class SummarizationProvider:
     name = "base"

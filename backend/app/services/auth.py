@@ -1,10 +1,18 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.config import settings
-from app.core.security import create_access_token, create_refresh_token, decode_token, hash_password, verify_password
+
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
 from app.models.models import LoginAttempt, RefreshSession, Role, User
+
 
 async def authenticate(db: AsyncSession, email: str, password: str) -> User | None:
     result = await db.execute(select(User).where(User.email == email.lower().strip()))
@@ -13,7 +21,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User | No
         db.add(LoginAttempt(email=email.lower().strip(), success=False))
         await db.commit()
         return None
-    if user.locked_until and user.locked_until > datetime.now(timezone.utc):
+    if user.locked_until and user.locked_until > datetime.now(UTC):
         return None
     ok = verify_password(password, user.password_hash)
     db.add(LoginAttempt(email=user.email, success=ok))
@@ -23,7 +31,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User | No
     else:
         user.failed_login_count += 1
         if user.failed_login_count >= 5:
-            user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=15)
+            user.locked_until = datetime.now(UTC) + timedelta(minutes=15)
     await db.commit()
     return user if ok else None
 
@@ -31,7 +39,7 @@ async def issue_tokens(db: AsyncSession, user: User):
     access = create_access_token(user.id)
     refresh = create_refresh_token(user.id)
     payload = decode_token(refresh, "refresh")
-    expires = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+    expires = datetime.fromtimestamp(payload["exp"], tz=UTC)
     db.add(RefreshSession(user_id=user.id, token_jti=payload["jti"], expires_at=expires))
     await db.commit()
     return access, refresh
@@ -40,9 +48,9 @@ async def rotate_refresh_token(db: AsyncSession, token: str):
     payload = decode_token(token, "refresh")
     result = await db.execute(select(RefreshSession).where(RefreshSession.token_jti == payload["jti"]).with_for_update())
     session = result.scalar_one_or_none()
-    if not session or session.revoked_at or session.expires_at <= datetime.now(timezone.utc):
+    if not session or session.revoked_at or session.expires_at <= datetime.now(UTC):
         raise ValueError("Refresh session is invalid")
-    session.revoked_at = datetime.now(timezone.utc)
+    session.revoked_at = datetime.now(UTC)
     user = await db.get(User, UUID(payload["sub"]))
     if not user or not user.is_active:
         raise ValueError("User is inactive")

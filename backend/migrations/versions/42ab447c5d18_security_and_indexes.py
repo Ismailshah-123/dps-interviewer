@@ -4,16 +4,15 @@ Revision ID: 42ab447c5d18
 Revises: f20a7b614f44
 Create Date: 2026-10-26 18:43:24.247488
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision: str = '42ab447c5d18'
-down_revision: Union[str, Sequence[str], None] = 'f20a7b614f44'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = 'f20a7b614f44'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

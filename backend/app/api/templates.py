@@ -1,10 +1,10 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user, require_roles
-from app.db.session import get_db
+
+from app.api.deps import get_current_user, get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
 from app.models.models import InterviewTemplate, InterviewTemplateVersion, Role, User
 
 router = APIRouter(prefix="/templates", tags=["templates"])
@@ -14,25 +14,25 @@ class TemplateCreate(BaseModel):
     fields: list[dict]
 
 @router.get("")
-async def list_templates(db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
-    templates = (await db.scalars(select(InterviewTemplate).order_by(InterviewTemplate.created_at.desc()))).all()
+async def list_templates(db: TenantSession = Depends(get_tenant_session), _: User = Depends(get_current_user)):
+    templates = (await db.scalars(db.select(InterviewTemplate).order_by(InterviewTemplate.created_at.desc()))).all()
     return [{"id":str(t.id),"name":t.name,"description":t.description,"active":t.active} for t in templates]
 
 @router.post("", status_code=201)
-async def create_template(body: TemplateCreate, db: AsyncSession = Depends(get_db), _: User = Depends(require_roles(Role.ADMIN.value))):
-    existing = await db.scalar(select(InterviewTemplate).where(InterviewTemplate.name == body.name))
+async def create_template(body: TemplateCreate, db: TenantSession = Depends(get_tenant_session), _: User = Depends(require_roles(Role.ADMIN.value))):
+    existing = await db.scalar(db.select(InterviewTemplate).where(InterviewTemplate.name == body.name))
     if existing: raise HTTPException(status_code=409, detail="Template name already exists")
     template = InterviewTemplate(name=body.name, description=body.description); db.add(template); await db.flush()
     version = InterviewTemplateVersion(template_id=template.id, version="1.0", fields=body.fields, is_current=True); db.add(version)
     await db.commit(); return {"template_id":str(template.id),"version_id":str(version.id)}
 
 @router.get("/{template_id}/versions")
-async def versions(template_id: UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
-    rows = (await db.scalars(select(InterviewTemplateVersion).where(InterviewTemplateVersion.template_id == template_id).order_by(InterviewTemplateVersion.created_at.desc()))).all()
+async def versions(template_id: UUID, db: TenantSession = Depends(get_tenant_session), _: User = Depends(get_current_user)):
+    rows = (await db.scalars(db.select(InterviewTemplateVersion).where(InterviewTemplateVersion.template_id == template_id).order_by(InterviewTemplateVersion.created_at.desc()))).all()
     return [{"id":str(v.id),"version":v.version,"fields":v.fields,"is_current":v.is_current} for v in rows]
 
 @router.get("/versions/{version_id}")
-async def version_detail(version_id: UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def version_detail(version_id: UUID, db: TenantSession = Depends(get_tenant_session), _: User = Depends(get_current_user)):
     """A specific template version, so historical interviews render with the structure they were created with."""
     v = await db.get(InterviewTemplateVersion, version_id)
     if not v: raise HTTPException(status_code=404, detail="Template version not found")

@@ -8,14 +8,38 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import settings
 from app.db.base import Base
-import app.models.models
 
 config = context.config
 
-config.set_main_option(
-    "sqlalchemy.url",
-    settings.database_url.replace("%", "%%")
-)
+
+def _resolve_url() -> str:
+    """Pick the database URL, letting a caller override the application settings.
+
+    `settings` is an lru_cached singleton built at import time, so overwriting
+    sqlalchemy.url from it unconditionally made migrations impossible to run against any
+    other database -- which is why there were no migration tests. An explicit override
+    now wins, in this order:
+
+      1. `alembic -x db_url=...`
+      2. a sqlalchemy.url set programmatically before invoking an alembic command
+      3. the application settings (the normal path for every real deployment)
+    """
+    forced = context.get_x_argument(as_dictionary=True).get("db_url")
+    if forced:
+        return forced
+
+    configured = config.get_main_option("sqlalchemy.url", None)
+    # alembic.ini ships a placeholder; treat it as "not set" so deployments still follow
+    # DATABASE_URL rather than silently migrating a stray local SQLite file.
+    if configured and configured != _INI_PLACEHOLDER:
+        return configured
+
+    return settings.database_url
+
+
+_INI_PLACEHOLDER = "sqlite:///./dps.db"
+
+config.set_main_option("sqlalchemy.url", _resolve_url().replace("%", "%%"))
 
 if config.config_file_name:
     fileConfig(config.config_file_name)
@@ -25,7 +49,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline():
     context.configure(
-        url=settings.database_url,
+        url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,

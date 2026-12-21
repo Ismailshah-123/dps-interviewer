@@ -4,8 +4,9 @@ from pathlib import Path
 import httpx
 
 from app.core.config import settings
-from app.core.observability import ai_requests, ai_failures, ai_duration
+from app.core.observability import ai_duration, ai_failures, ai_requests
 from app.services.groq import GroqProviderError
+
 from .base import TranscriptionProvider, TranscriptionResult, TranscriptionSegment
 
 

@@ -1,15 +1,22 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user, require_roles
-from app.db.session import get_db
-from app.models.models import Interview, InterviewReview, InterviewStatus, Role, User
+
+from app.api.deps import get_current_user, get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
+from app.models.models import (
+    Interview,
+    InterviewReview,
+    InterviewStatus,
+    NotificationEvent,
+    User,
+)
 from app.schemas.common import ReviewCreate, ReviewOut
-from app.services.workflow import transition
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, REVIEW_ROLES
+from app.services.authorization import REVIEW_ROLES, assert_interview_access
+from app.services.notifications import notify
 from app.services.pdf.archive import create_final_interview_pdf
+from app.services.workflow import transition
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
@@ -21,10 +28,11 @@ REVIEWABLE = {
 }
 
 @router.get("/{interview_id}", response_model=list[ReviewOut])
-async def review_history(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def review_history(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     assert_interview_access(await db.get(Interview, interview_id), user)
     rows = (await db.execute(
-        select(InterviewReview, User.full_name)
+        db.select(InterviewReview)
+        .add_columns(User.full_name)
         .join(User, User.id == InterviewReview.reviewer_id)
         .where(InterviewReview.interview_id == interview_id)
         .order_by(InterviewReview.created_at.asc())
@@ -50,7 +58,7 @@ async def review_history(interview_id: UUID, db: AsyncSession = Depends(get_db),
 async def review(
     interview_id: UUID,
     body: ReviewCreate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     user: User = Depends(require_roles(*REVIEW_ROLES)),
 ):
     interview = await db.get(Interview, interview_id)
@@ -121,5 +129,49 @@ async def review(
         resource_id=interview.id,
         metadata={"from_status": previous_status, "to_status": target, "recommendation": body.recommendation},
     )
+
+    # Tell the interviewer what the review decided. Only the outcome and, for a
+    # correction, the remarks the reviewer wrote FOR them -- never the AI summary or
+    # assessment content, which section 14 keeps out of notifications.
+    #
+    # The event is chosen from the status actually reached, not from body.action: the
+    # same "review" action means "passed to the principal" from submitted and "approved"
+    # from principal_review, and only the target distinguishes them.
+    outcome: tuple[str, str, str] | None = None
+    if target == InterviewStatus.REVIEWED.value:
+        outcome = (
+            NotificationEvent.PRINCIPAL_APPROVED.value,
+            "Interview approved",
+            f"{user.full_name} approved your interview record.",
+        )
+    elif target == InterviewStatus.CORRECTION_REQUESTED.value:
+        outcome = (
+            NotificationEvent.CORRECTION_REQUESTED.value,
+            "Corrections requested",
+            f"{user.full_name} asked for corrections: {body.remarks}",
+        )
+    elif target == InterviewStatus.FINALIZED.value:
+        outcome = (
+            NotificationEvent.REPORT_READY.value,
+            "Interview report ready",
+            "The interview has been finalized and its report is available.",
+        )
+
+    if outcome is not None and interview.interviewer_id != user.id:
+        event, title, body_text = outcome
+        await notify(
+            db,
+            user_id=interview.interviewer_id,
+            event=event,
+            title=title,
+            body=body_text,
+            tenant_id=interview.tenant_id,
+            resource_type="interview",
+            resource_id=interview.id,
+            # Keyed on the transition, so a retried request cannot notify twice while a
+            # genuine later transition still gets through.
+            dedupe_key=f"{event}:{interview.id}:{previous_status}->{target}",
+        )
+
     await db.commit()
     return {"status": interview.status, "action": body.action}

@@ -19,7 +19,7 @@ def test_full_happy_path_is_represented_in_workflow_graph():
         InterviewStatus.REVIEWED.value,
         InterviewStatus.FINALIZED.value,
     ]
-    assert all(b in ALLOWED[a] for a, b in zip(path, path[1:]))
+    assert all(b in ALLOWED[a] for a, b in zip(path, path[1:], strict=False))
 
 
 def test_correction_loop_returns_to_needs_review():

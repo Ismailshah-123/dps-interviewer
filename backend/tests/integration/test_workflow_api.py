@@ -6,8 +6,8 @@ from pypdf import PdfReader
 
 from app.core.config import settings
 from app.services.form_extraction import AdditionalConversationItem, DPSFormExtraction
+from tests.conftest import ADMIN_CREDENTIALS as ADMIN
 
-ADMIN = {"email": "admin@dps.edu.pk", "password": "TestPassword123!"}
 PASSWORD = "Synthetic-Pass-2026!"
 # Minimal EBML header: enough to pass the WebM signature check. Content is synthetic, not real audio.
 FAKE_WEBM = b"\x1a\x45\xdf\xa3" + b"\x00" * 256
@@ -46,7 +46,10 @@ def deterministic_ai(monkeypatch):
             )
 
     # Keep this integration test independent of external Groq credentials.
-    monkeypatch.setattr("app.workers.processor.DPSFormExtractor", DeterministicFormExtractor)
+    monkeypatch.setattr(
+        "app.workers.processor.get_form_extraction_provider",
+        lambda: DeterministicFormExtractor(),
+    )
 
 
 async def test_full_review_cycle_with_correction(client, deterministic_ai):

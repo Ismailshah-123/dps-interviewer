@@ -3,10 +3,10 @@ import time
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import settings
-from app.core.observability import ai_requests, ai_failures, ai_duration
+from app.core.observability import ai_duration, ai_failures, ai_requests
 from app.services.groq import GroqProviderError
 
 FIELD_IDS = [
@@ -108,7 +108,7 @@ class DPSFormExtractor:
             ],
             "model": self.model_name,
             "temperature": 0,
-            "reasoning_effort": "low",
+            "reasoning_effort": settings.groq_form_reasoning_effort,
             "max_completion_tokens": settings.groq_form_max_tokens,
             "response_format": {
                 "type": "json_schema",

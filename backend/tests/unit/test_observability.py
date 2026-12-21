@@ -1,4 +1,13 @@
-from app.core.observability import request_started, request_failed, request_duration, job_completed, job_failed, job_retried, job_recovered, job_running
+from app.core.observability import (
+    job_completed,
+    job_failed,
+    job_recovered,
+    job_retried,
+    job_running,
+    request_duration,
+    request_failed,
+    request_started,
+)
 
 
 def test_observability_metrics_are_registered():

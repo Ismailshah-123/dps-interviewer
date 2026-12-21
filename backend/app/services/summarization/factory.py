@@ -1,7 +1,8 @@
 from .base import SummarizationProvider
-from .ollama import OllamaProvider
 from .deterministic import DeterministicSummarizationProvider
 from .groq_provider import GroqSummarizationProvider
+from .ollama import OllamaProvider
+
 
 class UnavailableSummarizationProvider(SummarizationProvider):
     name = "unavailable"

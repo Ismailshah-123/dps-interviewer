@@ -1,5 +1,8 @@
 from pathlib import Path
+
 from .base import TranscriptionProvider, TranscriptionResult, TranscriptionSegment
+
+
 class DeterministicTranscriptionProvider(TranscriptionProvider):
     name='deterministic-test'; model_name='synthetic-fixture'; model_version='1.0'
     async def transcribe(self, audio_path: Path):

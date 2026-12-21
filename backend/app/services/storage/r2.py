@@ -3,12 +3,11 @@ import asyncio
 import hashlib
 import tempfile
 from pathlib import Path
-from typing import BinaryIO
 
 import boto3
 from botocore.config import Config
-from app.core.config import settings
 
+from app.core.config import settings
 
 AUDIO_SIGNATURES = {
     "audio/wav": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE",

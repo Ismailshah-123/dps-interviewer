@@ -1,10 +1,13 @@
 import json
+
 import httpx
-from .base import SummarizationProvider
+
 from app.core.config import settings
 from app.schemas.ai import StructuredSummary
 
+from .base import SummarizationProvider
 from .prompt import PROMPT_VERSION, SYSTEM_PROMPT
+
 
 class OllamaProvider(SummarizationProvider):
     name = "ollama"

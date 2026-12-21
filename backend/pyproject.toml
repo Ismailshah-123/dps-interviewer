@@ -51,6 +51,15 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+# These are enforced in CI, so the ignore list records deliberate choices rather than
+# unreviewed debt. Each entry is a style rule this codebase breaks on purpose, or a
+# false positive for the framework in use — never a correctness rule.
+ignore = [
+  "E501",  # long lines: the codebase uses dense single-line route and model definitions
+  "E701",  # multiple statements on one line (colon): same dense style
+  "E702",  # multiple statements on one line (semicolon): same dense style
+  "B008",  # function call in default argument: this IS the FastAPI Depends()/Query() idiom
+]
 
 [tool.mypy]
 python_version = "3.11"

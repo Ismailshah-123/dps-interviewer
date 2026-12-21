@@ -11,7 +11,7 @@ paragraphs may still wrap imperfectly. Always inspect real output visually.
 """
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -157,7 +157,7 @@ class InterviewPDFGenerator:
                     evidence_text = "Transcript evidence: " + " | ".join(str(q) for q in quotes)
                     story.append(Paragraph(_para_text(evidence_text), small))
 
-        generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
         def footer(canvas, doc_):
             canvas.saveState()

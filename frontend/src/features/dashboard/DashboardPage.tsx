@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { AlertTriangle, ArrowRight, ClipboardCheck, FileAudio, Hourglass, PenLine } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Building2, ClipboardCheck, FileAudio, Hourglass, Mail, PenLine, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -138,6 +138,14 @@ export function DashboardPage() {
     queryKey: ['interviews', 'recent', user?.role],
     queryFn: () => api.interviews({ limit: 8, status: isPrincipal ? REVIEW_QUEUE_STATUSES : undefined }),
   })
+  // Only an administrator sees these panels, so the queries are gated rather than fetched
+  // and discarded -- an interviewer should not be issuing staff or invitation requests
+  // that the backend will refuse anyway.
+  const organization = useQuery({ queryKey: ['organization'], queryFn: api.myOrganization, enabled: isAdmin })
+  const staff = useQuery({ queryKey: ['users', { limit: 1 }], queryFn: () => api.users({ limit: 1 }), enabled: isAdmin })
+  const invitations = useQuery({ queryKey: ['invitations'], queryFn: api.invitations, enabled: isAdmin })
+  const pendingInvitations = invitations.data?.items.filter(i => i.status === 'pending').length
+
   const by = analytics.data?.by_status ?? {}
   const processingCount = sum(by, PROCESSING_STATUSES)
   const completedCount = by.finalized ?? 0
@@ -173,11 +181,22 @@ export function DashboardPage() {
       </div>
 
       {isAdmin && (
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          <StatCard label="Candidates registered" value={candidates.data?.meta.total} hint="Candidate records visible to administrators" icon={FileAudio} to="/candidates" />
-          <StatCard label="Awaiting principal review" value={sum(by, ['submitted', 'principal_review'])} hint="Submitted or currently under review" icon={ClipboardCheck} to="/reviews" />
-          <StatCard label="Processing failures" value={by.failed ?? 0} hint="Interview processing needs attention" icon={AlertTriangle} to="/admin/jobs?status=failed" />
-        </div>
+        <>
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <StatCard label="Candidates registered" value={candidates.data?.meta.total} hint="Candidate records visible to administrators" icon={FileAudio} to="/candidates" />
+            <StatCard label="Awaiting principal review" value={sum(by, ['submitted', 'principal_review'])} hint="Submitted or currently under review" icon={ClipboardCheck} to="/reviews" />
+            <StatCard label="Processing failures" value={by.failed ?? 0} hint="Interview processing needs attention" icon={AlertTriangle} to="/admin/jobs?status=failed" />
+          </div>
+          {/* Spec 16.2 school-administrator panel: the school itself, not the interview
+              workflow. These come from the organization endpoints, so an administrator
+              sees their own school's staff, branches and pending invitations -- never
+              another school's. */}
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <StatCard label="Staff accounts" value={staff.data?.meta.total} hint="Active and deactivated accounts in this school" icon={Users} to="/admin/users" />
+            <StatCard label="Branches" value={organization.data?.branches.length} hint="Campuses configured for this school" icon={Building2} to="/school/settings" />
+            <StatCard label="Pending invitations" value={pendingInvitations} hint="Invited staff who have not yet accepted" icon={Mail} to="/school/settings" />
+          </div>
+        </>
       )}
 
       {(by.failed ?? 0) > 0 && (

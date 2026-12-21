@@ -3,8 +3,8 @@
 Revision ID: 8d9e10f12456
 Revises: 7c8d9e10f123
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "8d9e10f12456"
 down_revision = "7c8d9e10f123"

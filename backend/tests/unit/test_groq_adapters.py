@@ -1,13 +1,11 @@
 import asyncio
 import json
-from pathlib import Path
 
 import httpx
-import pytest
 
 from app.core.config import settings
-from app.services.transcription.groq_provider import GroqTranscriptionProvider
 from app.services.summarization.groq_provider import GroqSummarizationProvider
+from app.services.transcription.groq_provider import GroqTranscriptionProvider
 
 
 class DummyResponse:
@@ -23,12 +21,15 @@ class DummyResponse:
 def test_groq_transcription_parses_segments(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "groq_api_key", "test-key")
     monkeypatch.setattr(settings, "groq_max_audio_bytes", 1024)
+    # Assert the adapter forwards the CONFIGURED model. Hard-coding a model name here
+    # made the test fail whenever the default changed, without any adapter bug.
+    monkeypatch.setattr(settings, "groq_transcription_model", "whisper-large-v3-turbo")
     path = tmp_path / "sample.wav"
     path.write_bytes(b"RIFF synthetic audio")
 
     async def fake_post(self, *args, **kwargs):
         assert kwargs["headers"]["Authorization"] == "Bearer test-key"
-        assert kwargs["data"]["model"] == "whisper-large-v3-turbo"
+        assert kwargs["data"]["model"] == settings.groq_transcription_model
         return DummyResponse({
             "text": "Hello Urdu",
             "language": "ur",
@@ -48,9 +49,10 @@ def test_groq_transcription_parses_segments(monkeypatch, tmp_path):
 
 def test_groq_summary_validates_structured_json(monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "test-key")
+    monkeypatch.setattr(settings, "groq_summary_model", "openai/gpt-oss-20b")
 
     async def fake_post(self, *args, **kwargs):
-        assert kwargs["json"]["model"] == "openai/gpt-oss-20b"
+        assert kwargs["json"]["model"] == settings.groq_summary_model
         return DummyResponse({
             "choices": [{"message": {"content": json.dumps({
                 "interview_overview": "Student discussed school interests.",

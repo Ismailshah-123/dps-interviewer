@@ -1,8 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
+
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+
 from .config import settings
 
 _password_hasher = PasswordHasher()
@@ -18,7 +20,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 def create_token(subject: UUID, token_type: str, expires_delta: timedelta) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {"sub": str(subject), "type": token_type, "iat": now, "exp": now + expires_delta, "jti": str(UUID(bytes=__import__('os').urandom(16)))}
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 

@@ -1,8 +1,10 @@
 import os
 from functools import lru_cache
 from typing import Annotated
+
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
 
 class Settings(BaseSettings):
     app_name: str = "DPS AI Interview System"
@@ -42,11 +44,34 @@ class Settings(BaseSettings):
     groq_summary_timeout_seconds: int = 180
     groq_summary_max_tokens: int = 4096
     form_extraction_provider: str = "groq"
-    groq_form_model: str = "qwen/qwen3.8-27b"
+    groq_form_model: str = "openai/gpt-oss-120b"  # production tier; was qwen/qwen3.8-27b (preview)
     groq_form_timeout_seconds: int = 180
     groq_form_max_tokens: int = 8192
+    # low | medium | high (gpt-oss-120b). Raised from the previously hardcoded "low":
+    # this path fills the official DPS form, so extraction accuracy matters more than
+    # a few seconds of latency. Set GROQ_FORM_REASONING_EFFORT to tune.
+    groq_form_reasoning_effort: str = "medium"
     groq_max_retries: int = 3
     groq_retry_backoff_seconds: int = 5
+    # Default organization created at first boot. Must match the values the phase 2
+    # backfill migration uses, so a fresh install and a migrated install agree.
+    # Rate limiting. slowapi was a shipped dependency that nothing used; these switch it on.
+    rate_limit_enabled: bool = True
+    rate_limit_default: str = "300/minute"
+    rate_limit_login: str = "10/minute"
+    rate_limit_refresh: str = "30/minute"
+    rate_limit_password_reset: str = "5/hour"
+    # in-memory is per-process. With more than one instance, point this at Redis so the
+    # limit is shared rather than multiplied by the instance count.
+    rate_limit_storage_uri: str = "memory://"
+    # Only enable behind a proxy that overwrites X-Forwarded-For (Render does). Enabling
+    # it on a directly exposed service lets a caller forge the header and bypass limits.
+    trust_forwarded_for: bool = True
+
+    default_organization_slug: str = "dps"
+    default_organization_name: str = "Delhi Public School"
+    default_school_name: str = "Delhi Public School"
+    default_branch_name: str = "Main"
     default_admin_email: str = "admin@dps.edu.pk"
     default_admin_password: str = "change-me-immediately"
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
@@ -54,7 +79,20 @@ class Settings(BaseSettings):
     expose_demo_reset_token: bool = True
     processing_max_attempts: int = 3
     processing_batch_size: int = 2
+    # Retention. The spec's stated DPS policy is ~1 week for recordings and ~2-3 months
+    # for reports; retention_days stays at 365 as the SAFE default until the school
+    # administrator signs the policy off, because shortening it deletes real records.
+    # Per-organization overrides live on Organization and take precedence.
     retention_days: int = 365
+    report_retention_days: int = 365
+    transcript_retention_days: int = 365
+    # Scheduled purge. Disabled by default: switching it on starts deleting institutional
+    # records, which must be a deliberate act, not something a deploy does quietly.
+    retention_scheduler_enabled: bool = False
+    retention_scheduler_interval_seconds: int = 86400
+    # A lock so two workers cannot purge at the same time and double-count or race on the
+    # same object.
+    retention_lock_key: int = 920141
     processing_retry_backoff_seconds: int = 15
     processing_stale_seconds: int = 1800
     processing_worker_batch_size: int = 2
@@ -74,6 +112,32 @@ class Settings(BaseSettings):
     # DPS_ENV_FILE="" disables the .env file (the test suite does this so a developer's secrets never leak in).
     model_config = SettingsConfigDict(env_file=os.environ.get("DPS_ENV_FILE", ".env") or None, env_file_encoding="utf-8", case_sensitive=False, extra="ignore")
 
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _require_async_driver(cls, value: str) -> str:
+        """Force a PostgreSQL URL onto the asyncpg driver.
+
+        Render, Heroku, Neon and Supabase all hand out "postgresql://..." (Render's
+        dashboard labels it Internal Database URL), and the obvious thing to do with it is
+        paste it straight into DATABASE_URL. SQLAlchemy maps a bare "postgresql://" to
+        psycopg2, which is synchronous, so create_async_engine then raises
+        "The asyncio extension requires an async driver" at import time -- the application
+        never finishes starting, and on Render that is a crash loop with a stack trace
+        rather than a message saying what is wrong.
+
+        The old "postgres://" scheme is handled too: SQLAlchemy removed it outright, so it
+        fails with "Can't load plugin", which names nothing the operator can act on.
+
+        Normalising here rather than at the engine means Alembic gets it as well; the
+        migration step runs before the server in the Render start command, so an
+        unnormalised URL would fail there first.
+        """
+        if value.startswith("postgres://"):
+            return "postgresql+asyncpg://" + value[len("postgres://") :]
+        if value.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + value[len("postgresql://") :]
+        return value
 
     @model_validator(mode="after")
     def validate_production_safety(self):
@@ -95,6 +159,8 @@ class Settings(BaseSettings):
             if self.transcription_provider == "groq" or self.summarization_provider == "groq" or self.form_extraction_provider == "groq":
                 if not self.groq_api_key:
                     raise ValueError("groq_api_key is required when a Groq provider is enabled in production")
+        if self.groq_form_reasoning_effort not in {"low", "medium", "high"}:
+            raise ValueError("groq_form_reasoning_effort must be low, medium or high")
         return self
 
     @field_validator("allowed_audio_mime_types", "cors_origins", mode="before")

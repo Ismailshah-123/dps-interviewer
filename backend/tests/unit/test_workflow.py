@@ -1,6 +1,8 @@
 import pytest
+
 from app.models.models import Interview, InterviewStatus
 from app.services.workflow import transition
+
 
 def test_valid_transition():
     i=Interview(candidate_id=__import__('uuid').uuid4(), interviewer_id=__import__('uuid').uuid4(), status=InterviewStatus.DRAFT.value)

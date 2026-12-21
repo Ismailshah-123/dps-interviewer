@@ -1,5 +1,8 @@
-from .base import SummarizationProvider
 from app.schemas.ai import StructuredSummary
+
+from .base import SummarizationProvider
+
+
 class DeterministicSummarizationProvider(SummarizationProvider):
     name='deterministic-test'; model_name='synthetic-fixture'; prompt_version='test-v1'
     async def summarize(self, transcript, segments):

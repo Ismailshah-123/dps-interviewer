@@ -1,21 +1,54 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from app.core.config import settings
-from app.db.session import engine, SessionLocal
-from app.models.models import User, InterviewTemplate, InterviewTemplateVersion, Role
-from app.core.security import hash_password
-from app.core.request_context import correlation_id
-from app.services.workflow import InvalidTransition
-from app.core.observability import configure_logging, request_started, request_failed, request_duration
-from app.services.templates.default import DEFAULT_TEMPLATE_NAME, DEFAULT_TEMPLATE_DESCRIPTION, DEFAULT_FIELDS, DEFAULT_TEMPLATE_VERSION
-from app.api import auth, candidates, interviews, recordings, processing, templates, transcripts, forms, reviews, admin, health, users, summaries, meta
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import select
+
+from app.api import (
+    admin,
+    auth,
+    candidates,
+    forms,
+    health,
+    interviews,
+    meta,
+    notifications,
+    organizations,
+    processing,
+    recordings,
+    reviews,
+    summaries,
+    templates,
+    transcripts,
+    users,
+)
+from app.core.config import settings
+from app.core.observability import (
+    configure_logging,
+    request_duration,
+    request_failed,
+    request_started,
+)
+from app.core.rate_limit import limiter, rate_limit_handler
+from app.core.request_context import correlation_id
+from app.core.security import hash_password
+from app.db.session import SessionLocal, engine
+from app.models.models import InterviewTemplate, InterviewTemplateVersion, Role, User
+from app.services.templates.default import (
+    DEFAULT_FIELDS,
+    DEFAULT_TEMPLATE_DESCRIPTION,
+    DEFAULT_TEMPLATE_NAME,
+    DEFAULT_TEMPLATE_VERSION,
+)
+from app.services.tenancy import ensure_default_organization, ensure_membership
+from app.services.workflow import InvalidTransition
 
 configure_logging()
 
@@ -25,6 +58,11 @@ async def seed_defaults():
         if not admin:
             admin = User(email=settings.default_admin_email.lower(), full_name="DPS Administrator", password_hash=hash_password(settings.default_admin_password), role=Role.ADMIN.value)
             db.add(admin)
+        await db.flush()
+        # Without an organization and a membership, the seeded administrator cannot use
+        # any tenant-scoped endpoint on a fresh install.
+        organization = await ensure_default_organization(db)
+        await ensure_membership(db, admin, organization)
         template = await db.scalar(select(InterviewTemplate).where(InterviewTemplate.name == DEFAULT_TEMPLATE_NAME))
         if not template:
             template = InterviewTemplate(name=DEFAULT_TEMPLATE_NAME, description=DEFAULT_TEMPLATE_DESCRIPTION, active=True)
@@ -73,8 +111,8 @@ async def run_inline_worker():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from app.db.base import Base
     import app.models.models  # noqa
+    from app.db.base import Base
 
     worker_task = None
 
@@ -105,6 +143,11 @@ async def lifespan(app: FastAPI):
         await engine.dispose()
 
 app = FastAPI(title=settings.app_name, version="0.18.0", docs_url="/docs", redoc_url="/redoc", lifespan=lifespan)
+# IP-based rate limiting. The per-account lockout in services/auth.py protects ONE account
+# from many guesses; this protects many accounts from ONE source. See core/rate_limit.py.
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","PUT","DELETE","OPTIONS"], allow_headers=["Authorization","Content-Type","X-Correlation-ID"])
 
 @app.exception_handler(RequestValidationError)
@@ -162,5 +205,5 @@ async def metrics():
 @app.get("/")
 async def root(): return {"name": settings.app_name, "version": "0.18.0", "docs": "/docs", "api": "/api/v1"}
 
-for router in [health.router, meta.router, auth.router, users.router, candidates.router, interviews.router, recordings.router, processing.router, templates.router, transcripts.router, summaries.router, forms.router, reviews.router, admin.router]:
+for router in [health.router, meta.router, auth.router, users.router, candidates.router, interviews.router, recordings.router, processing.router, templates.router, transcripts.router, summaries.router, forms.router, reviews.router, admin.router, organizations.router, notifications.router]:
     app.include_router(router, prefix="/api/v1")

@@ -1,23 +1,33 @@
 import asyncio
 import os
 import re
+from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, func, or_, and_
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import require_roles
-from app.db.session import get_db
-from app.services.retention import purge_old_recordings
+from sqlalchemy import and_, func, or_, select
+
+from app.api.deps import get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
+from app.models.models import (
+    AuditEvent,
+    Candidate,
+    Interview,
+    ProcessingJob,
+    Recording,
+    Role,
+    StoredDocument,
+    User,
+)
 from app.services.audit import record_audit
-from app.models.models import AuditEvent, Candidate, Interview, ProcessingJob, Recording, StoredDocument, Role, User
-from app.services.storage.factory import get_storage
 from app.services.pdf.archive import create_final_interview_pdf
+from app.services.retention import purge_all, purge_old_recordings
+from app.services.storage.factory import get_storage
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 @router.get("/jobs")
-async def jobs(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), status: str | None = Query(default=None, max_length=30), db: AsyncSession = Depends(get_db), _: User = Depends(require_roles(Role.ADMIN.value))):
-    stmt = select(ProcessingJob); count_stmt = select(func.count(ProcessingJob.id))
+async def jobs(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), status: str | None = Query(default=None, max_length=30), db: TenantSession = Depends(get_tenant_session), _: User = Depends(require_roles(Role.ADMIN.value))):
+    stmt = db.select(ProcessingJob); count_stmt = select(func.count()).select_from(ProcessingJob).where(db.tenant_clause(ProcessingJob))
     if status:
         stmt = stmt.where(ProcessingJob.status == status); count_stmt = count_stmt.where(ProcessingJob.status == status)
     total = int(await db.scalar(count_stmt) or 0)
@@ -26,8 +36,8 @@ async def jobs(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
     return {"items": items, "meta": {"total": total, "skip": skip, "limit": limit, "has_more": skip + len(items) < total}}
 
 @router.get("/audit")
-async def audit(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), action: str | None = Query(default=None, max_length=100), db: AsyncSession = Depends(get_db), _: User = Depends(require_roles(Role.ADMIN.value))):
-    stmt = select(AuditEvent); count_stmt = select(func.count(AuditEvent.id))
+async def audit(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), action: str | None = Query(default=None, max_length=100), db: TenantSession = Depends(get_tenant_session), _: User = Depends(require_roles(Role.ADMIN.value))):
+    stmt = db.select(AuditEvent); count_stmt = select(func.count()).select_from(AuditEvent).where(db.tenant_clause(AuditEvent))
     if action:
         stmt = stmt.where(AuditEvent.action == action); count_stmt = count_stmt.where(AuditEvent.action == action)
     total = int(await db.scalar(count_stmt) or 0)
@@ -38,19 +48,29 @@ async def audit(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)
 
 @router.post("/retention/purge-recordings")
 async def purge_recordings(dry_run: bool = True, admin: User = Depends(require_roles(Role.ADMIN.value))):
-    result = await purge_old_recordings(dry_run=dry_run)
-    return result
+    # Attribute the deletion audit events to the administrator who triggered the purge.
+    return await purge_old_recordings(dry_run=dry_run, actor_user_id=admin.id)
+
+
+@router.post("/retention/purge")
+async def purge_everything(dry_run: bool = True, admin: User = Depends(require_roles(Role.ADMIN.value))):
+    """Sweep recordings, transcripts and reports together.
+
+    dry_run defaults to True: a destructive sweep should take a deliberate extra argument,
+    not happen because someone clicked the obvious button.
+    """
+    return await purge_all(dry_run=dry_run, actor_user_id=admin.id)
 
 
 @router.post("/jobs/{job_id}/retry")
-async def retry_job(job_id: str, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value))):
+async def retry_job(job_id: str, db: TenantSession = Depends(get_tenant_session), admin: User = Depends(require_roles(Role.ADMIN.value))):
+    from datetime import datetime
     from uuid import UUID
-    from datetime import datetime, timezone
     try:
         uid = UUID(job_id)
-    except ValueError:
+    except ValueError as exc:
         from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Invalid job id")
+        raise HTTPException(status_code=400, detail="Invalid job id") from exc
     job = await db.get(ProcessingJob, uid)
     if not job:
         from fastapi import HTTPException
@@ -59,7 +79,7 @@ async def retry_job(job_id: str, db: AsyncSession = Depends(get_db), admin: User
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail=f"Cannot retry job in status {job.status}")
     job.status = "queued"
-    job.next_attempt_at = datetime.now(timezone.utc)
+    job.next_attempt_at = datetime.now(UTC)
     job.locked_at = None
     job.heartbeat_at = None
     job.error_code = None
@@ -75,11 +95,11 @@ async def retry_job(job_id: str, db: AsyncSession = Depends(get_db), admin: User
 async def unarchived_finalized_interviews(
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     archived_document = (
-        select(StoredDocument.id)
+        db.select_cols(StoredDocument.id)
         .where(
             StoredDocument.interview_id == Interview.id,
             StoredDocument.document_type == "final_interview_pdf",
@@ -88,7 +108,7 @@ async def unarchived_finalized_interviews(
     )
     from uuid import UUID
     failed_archive_rows = (await db.scalars(
-        select(AuditEvent.resource_id).where(
+        db.select_cols(AuditEvent.resource_id).where(
             AuditEvent.action == "document.archive_failed",
             AuditEvent.resource_type == "interview",
             AuditEvent.resource_id.is_not(None),
@@ -104,6 +124,7 @@ async def unarchived_finalized_interviews(
     stmt = (
         select(Interview, Candidate)
         .join(Candidate, Candidate.id == Interview.candidate_id)
+        .where(db.tenant_clause(Interview))
         .where(or_(
             and_(Interview.status == "finalized", ~archived_document),
             and_(Interview.status == "reviewed", Interview.id.in_(failed_interview_ids)) if failed_interview_ids else False,
@@ -130,7 +151,7 @@ async def unarchived_finalized_interviews(
 @router.post("/storage/archive/{interview_id}")
 async def archive_existing_finalized_interview(
     interview_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     from uuid import UUID
@@ -143,7 +164,7 @@ async def archive_existing_finalized_interview(
         raise HTTPException(status_code=404, detail="Interview not found")
     if interview.status == "reviewed":
         failed_attempt = await db.scalar(
-            select(AuditEvent.id).where(
+            db.select_cols(AuditEvent.id).where(
                 AuditEvent.action == "document.archive_failed",
                 AuditEvent.resource_type == "interview",
                 AuditEvent.resource_id == str(interview.id),
@@ -186,7 +207,7 @@ async def archive_existing_finalized_interview(
 
 @router.get("/storage/health")
 async def storage_health(
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     """Admin-only storage diagnostics; never returns credentials or object keys."""
@@ -203,13 +224,13 @@ async def storage_health(
         connection = "error"
         connection_error = "Storage provider could not be reached. Check server configuration and provider permissions."
 
-    recording_count = int(await db.scalar(select(func.count(Recording.id))) or 0)
-    pdf_count = int(await db.scalar(select(func.count(StoredDocument.id))) or 0)
+    recording_count = int(await db.scalar(select(func.count()).select_from(Recording).where(db.tenant_clause(Recording))) or 0)
+    pdf_count = int(await db.scalar(select(func.count()).select_from(StoredDocument).where(db.tenant_clause(StoredDocument))) or 0)
     pending_archive_count = int(await db.scalar(
-        select(func.count(Interview.id))
+        select(func.count()).select_from(Interview).where(db.tenant_clause(Interview))
         .where(
             Interview.status == "finalized",
-            ~select(StoredDocument.id).where(
+            ~db.select_cols(StoredDocument.id).where(
                 StoredDocument.interview_id == Interview.id,
                 StoredDocument.document_type == "final_interview_pdf",
             ).exists(),
@@ -220,11 +241,11 @@ async def storage_health(
     checked = 0
     if storage is not None:
         rows = (await db.execute(
-            select(Recording.id, Recording.storage_key, Recording.original_filename)
+            db.select_cols(Recording.id, Recording.storage_key, Recording.original_filename)
             .order_by(Recording.created_at.desc()).limit(200)
         )).all()
         docs = (await db.execute(
-            select(StoredDocument.id, StoredDocument.storage_key, StoredDocument.original_filename)
+            db.select_cols(StoredDocument.id, StoredDocument.storage_key, StoredDocument.original_filename)
             .order_by(StoredDocument.created_at.desc()).limit(200)
         )).all()
         for kind, items in (("recording", rows), ("pdf", docs)):
@@ -238,11 +259,11 @@ async def storage_health(
                     # An indeterminate HEAD/read error is not labelled as a missing object.
                     connection = "degraded"
     failed_archives = int(await db.scalar(
-        select(func.count(AuditEvent.id)).where(AuditEvent.action == "document.archive_failed")
+        select(func.count()).select_from(AuditEvent).where(db.tenant_clause(AuditEvent)).where(AuditEvent.action == "document.archive_failed")
     ) or 0)
     failed_review_ids = []
     failed_review_rows = (await db.scalars(
-        select(AuditEvent.resource_id).where(
+        db.select_cols(AuditEvent.resource_id).where(
             AuditEvent.action == "document.archive_failed",
             AuditEvent.resource_type == "interview",
             AuditEvent.resource_id.is_not(None),
@@ -256,7 +277,7 @@ async def storage_health(
             continue
     if failed_review_ids:
         pending_archive_count += int(await db.scalar(
-            select(func.count(Interview.id)).where(
+            select(func.count()).select_from(Interview).where(db.tenant_clause(Interview)).where(
                 Interview.status == "reviewed",
                 Interview.id.in_(set(failed_review_ids)),
             )
@@ -282,7 +303,7 @@ async def storage_library(
     q: str | None = Query(default=None, max_length=120),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     assets = []
@@ -294,9 +315,10 @@ async def storage_library(
             select(Recording, Interview, Candidate)
             .join(Interview, Interview.id == Recording.interview_id)
             .join(Candidate, Candidate.id == Interview.candidate_id)
+            .where(db.tenant_clause(Recording))
         )
         count_stmt = (
-            select(func.count(Recording.id))
+            select(func.count()).select_from(Recording).where(db.tenant_clause(Recording))
             .join(Interview, Interview.id == Recording.interview_id)
             .join(Candidate, Candidate.id == Interview.candidate_id)
         )
@@ -328,9 +350,10 @@ async def storage_library(
             select(StoredDocument, Interview, Candidate)
             .join(Interview, Interview.id == StoredDocument.interview_id)
             .join(Candidate, Candidate.id == Interview.candidate_id)
+            .where(db.tenant_clause(StoredDocument))
         )
         count_stmt = (
-            select(func.count(StoredDocument.id))
+            select(func.count()).select_from(StoredDocument).where(db.tenant_clause(StoredDocument))
             .join(Interview, Interview.id == StoredDocument.interview_id)
             .join(Candidate, Candidate.id == Interview.candidate_id)
         )
@@ -368,7 +391,7 @@ async def storage_library(
 async def storage_asset_playback_url(
     kind: str,
     asset_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     from uuid import UUID
@@ -405,7 +428,7 @@ async def stream_storage_asset(
     asset_id: str,
     request: Request,
     disposition: str = Query(default="inline", pattern="^(inline|attachment)$"),
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     admin: User = Depends(require_roles(Role.ADMIN.value)),
 ):
     from uuid import UUID

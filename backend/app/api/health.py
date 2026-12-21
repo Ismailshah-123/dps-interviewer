@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import text
-from app.db.session import engine
+
 from app.core.config import settings
-from app.services.transcription.factory import get_transcription_provider
+from app.db.session import engine
 from app.services.summarization.factory import get_summarization_provider
+from app.services.transcription.factory import get_transcription_provider
 
 router = APIRouter(prefix="/health", tags=["health"])
 

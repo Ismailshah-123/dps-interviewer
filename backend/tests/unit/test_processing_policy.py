@@ -1,4 +1,5 @@
-from app.services.processing_policy import should_retry, next_status
+from app.services.processing_policy import next_status, should_retry
+
 
 def test_retry_policy():
     assert should_retry(1, 3) is True

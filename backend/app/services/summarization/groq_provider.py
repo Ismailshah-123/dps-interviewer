@@ -4,14 +4,12 @@ import time
 import httpx
 
 from app.core.config import settings
-from app.core.observability import ai_requests, ai_failures, ai_duration
-from app.services.groq import GroqProviderError
+from app.core.observability import ai_duration, ai_failures, ai_requests
 from app.schemas.ai import StructuredSummary
+from app.services.groq import GroqProviderError
+
 from .base import SummarizationProvider
 from .prompt import PROMPT_VERSION, SYSTEM_PROMPT
-
-
-
 
 
 def _strict_schema() -> dict:

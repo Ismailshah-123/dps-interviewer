@@ -1,24 +1,53 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from datetime import datetime, timezone, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func, case
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user, require_roles
-from app.db.session import get_db
-from app.models.models import Candidate, ConsentRecord, Interview, InterviewForm, InterviewFormFieldValue, InterviewStatus, Role, User, InterviewTemplateVersion, InterviewReview
-from app.schemas.common import InterviewCreate, InterviewOut, ConsentCreate, InterviewPage, InterviewStats
-from app.services.workflow import transition
+from sqlalchemy import case, func, select
+
+from app.api.deps import get_current_user, get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
+from app.models.models import (
+    Candidate,
+    ConsentRecord,
+    Interview,
+    InterviewForm,
+    InterviewReview,
+    InterviewStatus,
+    InterviewTemplateVersion,
+    NotificationEvent,
+    Role,
+    User,
+)
+from app.schemas.common import (
+    ConsentCreate,
+    InterviewCreate,
+    InterviewOut,
+    InterviewPage,
+    InterviewStats,
+)
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, REVIEW_VISIBLE_STATUSES, REVIEW_ROLES
+from app.services.authorization import (
+    REVIEW_ROLES,
+    REVIEW_VISIBLE_STATUSES,
+    assert_interview_access,
+)
+from app.services.notifications import notify, notify_many, reviewer_recipients
+from app.services.workflow import transition
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
-async def get_owned_interview(interview_id: UUID, db: AsyncSession, user: User):
+async def get_owned_interview(interview_id: UUID, db: TenantSession, user: User):
     interview = await db.get(Interview, interview_id)
     return assert_interview_access(interview, user)
 
 
-def _scoped(stmt, user: User):
+def _scoped(stmt, user: User, db: TenantSession):
+    """Apply tenant scoping first, then the caller's role-based visibility.
+
+    Tenant comes first and unconditionally: a role filter narrows WITHIN an organization
+    and is never a substitute for the tenant boundary.
+    """
+    stmt = stmt.where(db.tenant_clause(Interview))
     if user.role == Role.INTERVIEWER.value:
         return stmt.where(Interview.interviewer_id == user.id)
     if user.role in REVIEW_ROLES:
@@ -26,12 +55,12 @@ def _scoped(stmt, user: User):
     return stmt
 
 
-async def _decorate(db: AsyncSession, interviews: list[Interview]) -> list[InterviewOut]:
+async def _decorate(db: TenantSession, interviews: list[Interview]) -> list[InterviewOut]:
     """Attach the candidate reference and consent state the UI needs to label an interview."""
     candidate_ids = {i.candidate_id for i in interviews}
-    candidates = {c.id: c for c in (await db.scalars(select(Candidate).where(Candidate.id.in_(candidate_ids)))).all()} if candidate_ids else {}
+    candidates = {c.id: c for c in (await db.scalars(db.select(Candidate).where(Candidate.id.in_(candidate_ids)))).all()} if candidate_ids else {}
     ids = [i.id for i in interviews]
-    consents = {c.interview_id: c.status for c in (await db.scalars(select(ConsentRecord).where(ConsentRecord.interview_id.in_(ids)))).all()} if ids else {}
+    consents = {c.interview_id: c.status for c in (await db.scalars(db.select(ConsentRecord).where(ConsentRecord.interview_id.in_(ids)))).all()} if ids else {}
     out = []
     for i in interviews:
         c = candidates.get(i.candidate_id)
@@ -45,7 +74,7 @@ async def _decorate(db: AsyncSession, interviews: list[Interview]) -> list[Inter
 
 
 @router.post("", response_model=InterviewOut, status_code=201)
-async def create_interview(body: InterviewCreate, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
+async def create_interview(body: InterviewCreate, db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
     candidate = await db.get(Candidate, body.candidate_id)
     if not candidate: raise HTTPException(status_code=404, detail="Candidate not found")
     if user.role == Role.INTERVIEWER.value and candidate.assigned_interviewer_id not in {None, user.id}:
@@ -53,25 +82,41 @@ async def create_interview(body: InterviewCreate, db: AsyncSession = Depends(get
     interviewer_id = user.id if user.role == Role.INTERVIEWER.value else candidate.assigned_interviewer_id
     if interviewer_id is None:
         raise HTTPException(status_code=409, detail="An interviewer must be assigned before creating the interview")
-    assigned = await db.get(User, interviewer_id)
+    # User is global by design; authority comes from Membership.
+    assigned = await db.unscoped().get(User, interviewer_id)
     if not assigned or assigned.role != Role.INTERVIEWER.value or not assigned.is_active:
         raise HTTPException(status_code=409, detail="Assigned interviewer is not active")
     template_id = body.template_version_id
     if not template_id:
-        current = await db.scalar(select(InterviewTemplateVersion).where(InterviewTemplateVersion.is_current.is_(True)).order_by(InterviewTemplateVersion.created_at.desc()))
+        current = await db.scalar(db.select(InterviewTemplateVersion).where(InterviewTemplateVersion.is_current.is_(True)).order_by(InterviewTemplateVersion.created_at.desc()))
         template_id = current.id if current else None
     interview = Interview(candidate_id=candidate.id, interviewer_id=interviewer_id, template_version_id=template_id)
     db.add(interview); await db.flush()
     await record_audit(db, actor_user_id=user.id, action="interview.created", resource_type="interview", resource_id=interview.id)
+    # Notified before the commit so that a rolled-back creation cannot leave a
+    # notification about an interview that does not exist. notify() never raises, so a
+    # notification problem cannot fail the creation either.
+    if interviewer_id != user.id:
+        await notify(
+            db,
+            user_id=interviewer_id,
+            event=NotificationEvent.INTERVIEW_ASSIGNED.value,
+            title="New interview assigned",
+            body=f"You have been assigned an interview with {candidate.name}.",
+            tenant_id=interview.tenant_id,
+            resource_type="interview",
+            resource_id=interview.id,
+            dedupe_key=f"interview.assigned:{interview.id}",
+        )
     await db.commit(); await db.refresh(interview); return (await _decorate(db, [interview]))[0]
 
 @router.get("", response_model=InterviewPage)
 async def list_interviews(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
                           status: list[str] | None = Query(default=None),
                           candidate_id: UUID | None = None,
-                          db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    base = _scoped(select(Interview), user)
-    count_base = _scoped(select(func.count(Interview.id)), user)
+                          db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
+    base = _scoped(select(Interview), user, db)
+    count_base = _scoped(select(func.count(Interview.id)), user, db)
     if status:
         allowed = {x.value for x in InterviewStatus}
         if any(s not in allowed for s in status): raise HTTPException(status_code=400, detail="Invalid interview status")
@@ -83,18 +128,18 @@ async def list_interviews(skip: int = Query(0, ge=0), limit: int = Query(50, ge=
     return {"items": await _decorate(db, list(rows)), "meta": {"total": total, "skip": skip, "limit": limit, "has_more": skip + len(rows) < total}}
 
 @router.get("/stats", response_model=InterviewStats)
-async def interview_stats(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def interview_stats(db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     """System-wide counts by status, limited to the interviews the caller may see."""
-    rows = (await db.execute(_scoped(select(Interview.status, func.count(Interview.id)), user).group_by(Interview.status))).all()
+    rows = (await db.execute(_scoped(select(Interview.status, func.count(Interview.id)), user, db).group_by(Interview.status))).all()
     by_status = {status: int(count) for status, count in rows}
     return {"total": sum(by_status.values()), "by_status": by_status}
 
 @router.get("/analytics")
-async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def interview_analytics(db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     """Role-scoped dashboard analytics. Staff comparisons are administrator-only."""
-    scoped_ids = _scoped(select(Interview.id), user).subquery()
+    scoped_ids = _scoped(select(Interview.id), user, db).subquery()
     status_rows = (await db.execute(
-        _scoped(select(Interview.status, func.count(Interview.id)), user)
+        _scoped(select(Interview.status, func.count(Interview.id)), user, db)
         .group_by(Interview.status)
     )).all()
     by_status = {status: int(count) for status, count in status_rows}
@@ -103,6 +148,7 @@ async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = D
         select(func.count(func.distinct(Candidate.id)))
         .join(Interview, Interview.candidate_id == Candidate.id),
         user,
+        db,
     )
     total_candidates = int(await db.scalar(candidate_query) or 0)
 
@@ -111,16 +157,18 @@ async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = D
             select(Candidate.grade, func.count(func.distinct(Candidate.id)))
             .join(Interview, Interview.candidate_id == Candidate.id),
             user,
+            db,
         ).group_by(Candidate.grade)
     )).all()
     by_grade = [{"grade": grade or "Unspecified", "count": int(count)} for grade, count in grade_rows]
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=29)
+    cutoff = datetime.now(UTC) - timedelta(days=29)
     daily_rows = (await db.execute(
         _scoped(
             select(func.date(Interview.created_at), func.count(Interview.id))
             .where(Interview.created_at >= cutoff),
             user,
+            db,
         ).group_by(func.date(Interview.created_at)).order_by(func.date(Interview.created_at))
     )).all()
     daily_activity = [{"date": day.isoformat() if hasattr(day, "isoformat") else str(day), "interviews": int(count)} for day, count in daily_rows]
@@ -145,6 +193,8 @@ async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = D
                 func.sum(case((Interview.status == InterviewStatus.FINALIZED.value, 1), else_=0)),
             )
             .join(Interview, Interview.interviewer_id == User.id)
+            # Not routed through _scoped, so the tenant predicate is applied directly.
+            .where(db.tenant_clause(Interview))
             .where(User.role == Role.INTERVIEWER.value)
             .group_by(User.id, User.full_name)
             .order_by(func.count(Interview.id).desc())
@@ -174,34 +224,34 @@ async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = D
 
 
 @router.get("/{interview_id}", response_model=InterviewOut)
-async def get_interview(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def get_interview(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     return (await _decorate(db, [await get_owned_interview(interview_id, db, user)]))[0]
 
 @router.post("/{interview_id}/consent")
-async def consent(interview_id: UUID, body: ConsentCreate, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
+async def consent(interview_id: UUID, body: ConsentCreate, db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
     interview = await get_owned_interview(interview_id, db, user)
     if interview.interviewer_id != user.id and user.role != Role.ADMIN.value: raise HTTPException(status_code=403, detail="Only assigned interviewer can confirm consent")
     if not body.confirmed:
         raise HTTPException(status_code=400, detail="Required recording consent was not confirmed")
-    existing = await db.scalar(select(ConsentRecord).where(ConsentRecord.interview_id == interview.id))
+    existing = await db.scalar(db.select(ConsentRecord).where(ConsentRecord.interview_id == interview.id))
     if existing:
         existing.status="confirmed"
         existing.notice_version=body.notice_version
         existing.confirmed_by=user.id
-        existing.confirmed_at=datetime.now(timezone.utc)
+        existing.confirmed_at=datetime.now(UTC)
         existing.withdrawn_at=None
     else: db.add(ConsentRecord(interview_id=interview.id, status="confirmed", notice_version=body.notice_version, confirmed_by=user.id))
     await record_audit(db, actor_user_id=user.id, action="consent.confirmed", resource_type="interview", resource_id=interview.id, metadata={"notice_version": body.notice_version})
     await db.commit(); return {"status":"confirmed"}
 
 @router.post("/{interview_id}/consent/withdraw")
-async def withdraw_consent(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
+async def withdraw_consent(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
     interview = await get_owned_interview(interview_id, db, user)
-    consent = await db.scalar(select(ConsentRecord).where(ConsentRecord.interview_id == interview.id))
+    consent = await db.scalar(db.select(ConsentRecord).where(ConsentRecord.interview_id == interview.id))
     if not consent or consent.status != "confirmed":
         raise HTTPException(status_code=404, detail="Confirmed consent not found")
     consent.status = "withdrawn"
-    consent.withdrawn_at = datetime.now(timezone.utc)
+    consent.withdrawn_at = datetime.now(UTC)
     if interview.status in {InterviewStatus.RECORDING.value, InterviewStatus.DRAFT.value}:
         interview.status = InterviewStatus.CANCELLED.value
     await record_audit(db, actor_user_id=user.id, action="consent.withdrawn", resource_type="interview", resource_id=interview.id)
@@ -210,9 +260,9 @@ async def withdraw_consent(interview_id: UUID, db: AsyncSession = Depends(get_db
 
 
 @router.post("/{interview_id}/recording-start")
-async def recording_start(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
+async def recording_start(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.ADMIN.value, Role.INTERVIEWER.value))):
     interview = await get_owned_interview(interview_id, db, user)
-    consent = await db.scalar(select(ConsentRecord).where(ConsentRecord.interview_id == interview.id, ConsentRecord.status == "confirmed", ConsentRecord.withdrawn_at.is_(None)))
+    consent = await db.scalar(db.select(ConsentRecord).where(ConsentRecord.interview_id == interview.id, ConsentRecord.status == "confirmed", ConsentRecord.withdrawn_at.is_(None)))
     if not consent: raise HTTPException(status_code=400, detail="Recording consent is required")
     if interview.status == InterviewStatus.RECORDING.value:
         return {"status": interview.status}  # idempotent: the browser may retry after a reload
@@ -222,11 +272,11 @@ async def recording_start(interview_id: UUID, db: AsyncSession = Depends(get_db)
 
 
 @router.post("/{interview_id}/submit", response_model=InterviewOut)
-async def submit(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles(Role.INTERVIEWER.value))):
+async def submit(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(require_roles(Role.INTERVIEWER.value))):
     interview = await get_owned_interview(interview_id, db, user)
     if interview.status not in {InterviewStatus.NEEDS_REVIEW.value, InterviewStatus.CORRECTION_REQUESTED.value}:
         raise HTTPException(status_code=409, detail="Interview must be awaiting interviewer review or correction before submission")
-    form = await db.scalar(select(InterviewForm).where(InterviewForm.interview_id == interview.id))
+    form = await db.scalar(db.select(InterviewForm).where(InterviewForm.interview_id == interview.id))
     if not form: raise HTTPException(status_code=409, detail="Interview form is not ready")
     # Submission is an interview-level confirmation. Individual AI draft fields may
     # remain unconfirmed; the interviewer reviews the form and conversation as a whole.
@@ -235,7 +285,7 @@ async def submit(interview_id: UUID, db: AsyncSession = Depends(get_db), user: U
         transition(interview, InterviewStatus.NEEDS_REVIEW.value)
         form.version_number += 1
     transition(interview, InterviewStatus.SUBMITTED.value)
-    interview.submitted_at = datetime.now(timezone.utc)
+    interview.submitted_at = datetime.now(UTC)
     await record_audit(
         db,
         actor_user_id=user.id,
@@ -243,5 +293,20 @@ async def submit(interview_id: UUID, db: AsyncSession = Depends(get_db), user: U
         resource_type='interview',
         resource_id=interview.id,
         metadata={"approval_scope": "whole_interview", "form_revision": form.version_number},
+    )
+    candidate = await db.get(Candidate, interview.candidate_id)
+    candidate_name = candidate.name if candidate else "a candidate"
+    await notify_many(
+        db,
+        user_ids=await reviewer_recipients(db, interview.tenant_id),
+        event=NotificationEvent.REVIEW_REQUESTED.value,
+        title="Interview awaiting review",
+        body=f"{user.full_name} submitted the interview with {candidate_name} for review.",
+        tenant_id=interview.tenant_id,
+        resource_type="interview",
+        resource_id=interview.id,
+        # The form revision is part of the key: a resubmission after a correction is a
+        # genuinely new thing to review, and must notify again.
+        dedupe_key=f"review.requested:{interview.id}:{form.version_number}",
     )
     await db.commit(); await db.refresh(interview); return (await _decorate(db, [interview]))[0]

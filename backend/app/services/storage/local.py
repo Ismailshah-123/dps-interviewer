@@ -1,7 +1,7 @@
 import hashlib
 from pathlib import Path
-from app.core.config import settings
 
+from app.core.config import settings
 
 AUDIO_SIGNATURES = {
     "audio/wav": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE",
