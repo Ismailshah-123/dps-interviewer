@@ -40,6 +40,11 @@ class UserOut(ORMModel):
     role: str
     is_active: bool
     created_at: datetime | None = None
+    # The organization role from Membership, which is where authority actually lives.
+    # `role` above is the legacy global column that Phase 4 drops; it stays until then so
+    # existing clients keep working. None means the user has no active membership, which
+    # the client should treat as no authority rather than as a default.
+    organization_role: str | None = None
 
 class CandidateCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)

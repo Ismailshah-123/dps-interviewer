@@ -148,7 +148,16 @@ async def confirm_reset(body: PasswordResetConfirm, db: AsyncSession = Depends(g
     await db.commit(); return {'message':'Password reset completed'}
 
 @router.get('/me', response_model=UserOut)
-async def me(user: User = Depends(get_current_user)): return user
+async def me(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    # Resolved from Membership rather than from the legacy User.role column, because a
+    # super administrator is not a school role and has no representation there at all --
+    # a client reading `role` alone cannot tell an operator from an ordinary admin.
+    membership = await db.scalar(
+        select(Membership).where(Membership.user_id == user.id, Membership.is_active.is_(True))
+    )
+    return UserOut.model_validate(
+        {**user.__dict__, "organization_role": membership.role if membership else None}
+    )
 
 @router.post('/users', response_model=UserOut)
 async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value)), context: TenantContext = Depends(get_tenant_context)):

@@ -18,6 +18,28 @@ os.environ["SUMMARIZATION_PROVIDER"] = "unavailable"
 import pytest
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _fresh_database():
+    """Start every run from an empty database.
+
+    The SQLite file and the storage directory used to survive between runs, so rows
+    committed by one run were still there for the next. The symptom was never a clear
+    one: an unrelated test would fail with "Email already exists" because a user it
+    expected to create had been left behind by a previous run, and the failure moved
+    around depending on test order. Several minutes were lost to it more than once.
+
+    Deleted before the session rather than after, so a failed run's database is still
+    there to inspect.
+    """
+    import pathlib
+    import shutil
+
+    for path in (pathlib.Path("./test_dps.db"), pathlib.Path("./test_dps.db-journal")):
+        path.unlink(missing_ok=True)
+    shutil.rmtree("./test_storage", ignore_errors=True)
+    yield
+
+
 @pytest.fixture
 async def client():
     from httpx import ASGITransport, AsyncClient

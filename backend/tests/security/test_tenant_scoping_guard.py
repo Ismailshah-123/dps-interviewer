@@ -46,6 +46,16 @@ TENANT_OWNED_MODELS = {
 # predicate fails even though this file exempts the router from the tenant rule.
 PRINCIPAL_SCOPED_ROUTERS = {"notifications.py"}
 
+# The operator router reads ACROSS every tenant, deliberately. Tenant scoping would make
+# it useless -- an operator cannot count the schools on the platform from inside one
+# school. Its protection is a different mechanism: every endpoint requires a
+# Permission.PLATFORM_*, which only OrgRole.SUPER_ADMIN holds.
+#
+# Proven, not assumed, in two places: test_platform_routers_require_platform_permission
+# below checks the source, and tests/security/test_platform_access.py checks over HTTP
+# that a school administrator gets 403.
+PLATFORM_ROUTERS = {"platform.py"}
+
 LEGACY_UNSCOPED_ROUTERS = {
     # Measured, never estimated. Re-measured after every conversion.
     #
@@ -207,6 +217,11 @@ def test_tenant_owned_models_were_discovered():
 
 @pytest.mark.parametrize("path", _router_files(), ids=lambda p: p.name)
 def test_router_has_no_new_unscoped_queries(path):
+    if path.name in PLATFORM_ROUTERS:
+        pytest.skip(
+            f"{path.name} reads across tenants by design; protected by platform "
+            "permissions, proven by test_platform_routers_require_platform_permission"
+        )
     if path.name in PRINCIPAL_SCOPED_ROUTERS:
         pytest.skip(
             f"{path.name} is scoped to the authenticated user, which is narrower than "
@@ -297,4 +312,38 @@ def test_principal_scoped_routers_filter_by_the_caller(name):
     assert not offenders, (
         "these handlers query notification rows without restricting them to the "
         "authenticated user:\n  " + "\n  ".join(offenders)
+    )
+
+
+@pytest.mark.parametrize("name", sorted(PLATFORM_ROUTERS))
+def test_platform_routers_require_platform_permission(name):
+    """Every endpoint in a cross-tenant router must demand a platform permission.
+
+    This is what earns the exemption above. The danger is specific and quiet: someone adds
+    a convenient endpoint to this router, forgets the dependency, and it inherits the
+    file's cross-tenant reach with ordinary-user access. One missing line would expose
+    every school on the platform.
+    """
+    path = API_DIR / name
+    tree = ast.parse(path.read_text())
+    unprotected: list[str] = []
+
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        is_endpoint = any(
+            isinstance(d, ast.Call)
+            and isinstance(d.func, ast.Attribute)
+            and d.func.attr in {"get", "post", "put", "patch", "delete"}
+            for d in func.decorator_list
+        )
+        if not is_endpoint:
+            continue
+        source = ast.dump(func)
+        if "require_permission" not in source or "PLATFORM_" not in source:
+            unprotected.append(f"{name}:{func.lineno} {func.name}()")
+
+    assert not unprotected, (
+        "cross-tenant endpoints without a platform permission dependency:\n  "
+        + "\n  ".join(unprotected)
     )
