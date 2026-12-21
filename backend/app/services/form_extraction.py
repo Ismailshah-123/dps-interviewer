@@ -108,7 +108,7 @@ class DPSFormExtractor:
             ],
             "model": self.model_name,
             "temperature": 0,
-            "reasoning_effort": "low",
+            "reasoning_effort": settings.groq_form_reasoning_effort,
             "max_completion_tokens": settings.groq_form_max_tokens,
             "response_format": {
                 "type": "json_schema",

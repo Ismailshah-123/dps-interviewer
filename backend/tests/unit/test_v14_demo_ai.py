@@ -21,21 +21,41 @@ class DummyResponse:
         return self._payload
 
 
-def test_demo_env_example_pins_lightweight_models():
-    """The documented demo configuration must pin small, cheap Groq models.
+def test_model_configuration_agrees_across_all_sources():
+    """The three places that set Groq models must not drift apart again.
 
-    This asserts the artifact a demo deployment actually loads (.env.demo.example).
-    NOTE: the code defaults in Settings are larger models (whisper-large-v3 and
-    openai/gpt-oss-120b). That divergence is deliberate-or-accidental pending an owner
-    decision; see docs/PRODUCTION_READINESS_AUDIT.md finding AI-1.
+    They previously disagreed: code defaults and docker-compose.yml specified
+    whisper-large-v3 + openai/gpt-oss-120b while .env.demo.example specified
+    whisper-large-v3-turbo + openai/gpt-oss-20b. The owner confirmed the larger pair
+    is intended, so this pins all three to it (audit finding AI-1, resolved).
     """
     from pathlib import Path
 
-    env_demo = Path(__file__).resolve().parents[3] / ".env.demo.example"
+    expected_transcription = "whisper-large-v3"
+    expected_summary = "openai/gpt-oss-120b"
+    expected_form = "openai/gpt-oss-120b"
+
+    # 1. Code defaults
+    assert settings.groq_transcription_model == expected_transcription
+    assert settings.groq_summary_model == expected_summary
+    assert settings.groq_form_model == expected_form
+
+    repo_root = Path(__file__).resolve().parents[3]
+
+    # 2. Demo environment template
+    env_demo = repo_root / ".env.demo.example"
     assert env_demo.is_file(), f"missing demo env template at {env_demo}"
-    content = env_demo.read_text(encoding="utf-8")
-    assert "GROQ_SUMMARY_MODEL=openai/gpt-oss-20b" in content
-    assert "GROQ_TRANSCRIPTION_MODEL=whisper-large-v3-turbo" in content
+    demo = env_demo.read_text(encoding="utf-8")
+    assert f"GROQ_TRANSCRIPTION_MODEL={expected_transcription}" in demo
+    assert f"GROQ_SUMMARY_MODEL={expected_summary}" in demo
+
+    # 3. Compose file
+    compose = repo_root / "docker-compose.yml"
+    assert compose.is_file(), f"missing compose file at {compose}"
+    text = compose.read_text(encoding="utf-8")
+    assert f"GROQ_TRANSCRIPTION_MODEL:-{expected_transcription}" in text
+    assert f"GROQ_SUMMARY_MODEL:-{expected_summary}" in text
+    assert f"GROQ_FORM_MODEL:-{expected_form}" in text
 
 
 def test_groq_429_exposes_retry_after(monkeypatch, tmp_path):
@@ -80,3 +100,38 @@ def test_groq_auth_error_is_not_retryable(monkeypatch):
 
 def test_free_demo_audio_guard_is_25_mib():
     assert settings.groq_max_audio_bytes == 26_214_400
+
+
+def test_groq_models_are_production_tier_not_preview():
+    """Every configured Groq model must be on Groq's PRODUCTION tier.
+
+    Groq's own documentation states preview models "are intended for evaluation purposes
+    only and should not be used in production environments as they may be discontinued at
+    short notice". The form extraction model was previously qwen/qwen3.8-27b, which is
+    preview tier, on the path that fills the official DPS interview form. Groq's Qwen line
+    has been deprecated repeatedly (qwen3-32b -> qwen3.6-27b -> shutdown), with
+    openai/gpt-oss-120b named as the migration target.
+
+    Verified against https://console.groq.com/docs/models on 2026-12-21. Re-check when
+    upgrading, since Groq's lineup changes.
+    """
+    groq_production_tier = {
+        "llama-3.1-8b-instant",
+        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "whisper-large-v3",
+        "whisper-large-v3-turbo",
+    }
+
+    configured = {
+        "transcription": settings.groq_transcription_model,
+        "summary": settings.groq_summary_model,
+        "form": settings.groq_form_model,
+    }
+
+    for purpose, model in configured.items():
+        assert model in groq_production_tier, (
+            f"{purpose} model {model!r} is not on Groq's production tier. "
+            "Preview models may be discontinued at short notice."
+        )

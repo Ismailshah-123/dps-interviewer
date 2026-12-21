@@ -44,9 +44,13 @@ class Settings(BaseSettings):
     groq_summary_timeout_seconds: int = 180
     groq_summary_max_tokens: int = 4096
     form_extraction_provider: str = "groq"
-    groq_form_model: str = "qwen/qwen3.8-27b"
+    groq_form_model: str = "openai/gpt-oss-120b"  # production tier; was qwen/qwen3.8-27b (preview)
     groq_form_timeout_seconds: int = 180
     groq_form_max_tokens: int = 8192
+    # low | medium | high (gpt-oss-120b). Raised from the previously hardcoded "low":
+    # this path fills the official DPS form, so extraction accuracy matters more than
+    # a few seconds of latency. Set GROQ_FORM_REASONING_EFFORT to tune.
+    groq_form_reasoning_effort: str = "medium"
     groq_max_retries: int = 3
     groq_retry_backoff_seconds: int = 5
     default_admin_email: str = "admin@dps.edu.pk"
@@ -97,6 +101,8 @@ class Settings(BaseSettings):
             if self.transcription_provider == "groq" or self.summarization_provider == "groq" or self.form_extraction_provider == "groq":
                 if not self.groq_api_key:
                     raise ValueError("groq_api_key is required when a Groq provider is enabled in production")
+        if self.groq_form_reasoning_effort not in {"low", "medium", "high"}:
+            raise ValueError("groq_form_reasoning_effort must be low, medium or high")
         return self
 
     @field_validator("allowed_audio_mime_types", "cors_origins", mode="before")

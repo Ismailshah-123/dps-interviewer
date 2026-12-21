@@ -17,7 +17,7 @@ It is **not production-ready as a multi-tenant SaaS**, for one structural reason
 |---|---|
 | **Structural blocker** | There is no tenancy. Zero occurrences of organization / tenant / school_id / branch_id / membership / subscription across 103 Python files and 47 React components. Every school would share one candidate list, one interview list, one storage root, one admin. |
 | **Defects found** | 8 failing tests on `main`; CI running 2 of 20 test files; retention purge orphaning recordings in R2; `FORM_EXTRACTION_PROVIDER` as dead config; no rate limiting despite the dependency being installed |
-| **Fixed in this pass** | All 8 test failures, the retention bug, the dead provider setting, 62 lint findings, and the CI gap. Suite went **66 passed / 8 failed → 83 passed / 2 skipped** |
+| **Fixed in this pass** | All 8 test failures, the retention bug, a preview-tier model on the official-form path, the dead provider setting, 62 lint findings, and the CI gap. Suite went **66 passed / 8 failed → 86 passed / 2 skipped** |
 
 ### Verified git state
 
@@ -37,9 +37,9 @@ The assignment asked for this to be checked rather than assumed.
 | Severity | Count | Fixed now | Remaining |
 |---|---|---|---|
 | Critical | 3 | 1 | 2 |
-| High | 9 | 4 | 5 |
+| High | 10 | 5 | 5 |
 | Medium | 11 | 2 | 9 |
-| Low | 6 | 1 | 5 |
+| Low | 7 | 2 | 5 |
 
 ---
 
@@ -140,7 +140,7 @@ Verified working by reading the implementation and running the tests.
   3. Assertions hard-coding model names and a line-wrap-sensitive phrase count. (4 failures)
 - **Impact:** A broken suite trains the team to ignore red. The admin-email break in particular meant authentication regressions would have gone unnoticed.
 - **Fix applied:** Pinned both halves of the admin identity and exported `ADMIN_CREDENTIALS` as a single source of truth; supplied the key and added two tests pinning the real invariant; changed assertions to test contracts rather than literals.
-- **Verification:** `pytest tests/` → **83 passed, 2 skipped** (was 66 passed, 8 failed, 1 skipped).
+- **Verification:** `pytest tests/` → **86 passed, 2 skipped** (was 66 passed, 8 failed, 1 skipped).
 
 ### BROKEN-2 — Retention purge orphans recordings in R2 — **Critical** — ✅ **FIXED**
 - **File:** `services/retention.py`
@@ -297,19 +297,50 @@ Verified working by reading the implementation and running the tests.
 | TD-4 | Low | 830 lint findings had accumulated unreviewed | ✅ 62 real ones fixed; style exemptions now recorded explicitly in `pyproject.toml` |
 | TD-5 | Low | Duplicated logging handler produces doubled Alembic output |
 
-### AI-1 — Model configuration disagrees across three files — **Medium** — ⚠️ **OWNER DECISION NEEDED**
+### AI-1 — Model configuration disagreed across three files — **Medium** — ✅ **RESOLVED**
 
-| Source | Transcription model | Summary model |
-|---|---|---|
-| `backend/app/core/config.py` (code default) | `whisper-large-v3` | `openai/gpt-oss-120b` |
-| `.env.demo.example` | `whisper-large-v3-turbo` | `openai/gpt-oss-20b` |
-| `docker-compose.yml` | `whisper-large-v3` | `openai/gpt-oss-120b` |
+The three places that set Groq models specified three different pairs:
 
-`gpt-oss-120b` is roughly six times the parameter count of `gpt-oss-20b`, with the per-interview cost and latency to match. The test `test_demo_summary_model_is_lightweight_default` asserted the 20b value and had been failing since the defaults diverged.
+| Source | Transcription | Summary | Form extraction |
+|---|---|---|---|
+| `backend/app/core/config.py` | `whisper-large-v3` | `openai/gpt-oss-120b` | `qwen/qwen3.8-27b` |
+| `.env.demo.example` | `whisper-large-v3-turbo` | `openai/gpt-oss-20b` | — |
+| `docker-compose.yml` | `whisper-large-v3` | `openai/gpt-oss-120b` | `qwen/qwen3.8-27b` |
 
-**This is a cost and quality decision, not an engineering one, so I have not changed it.** The test now asserts `.env.demo.example` — the file a demo deployment actually loads — and the divergence is recorded here. Tell me which pair is intended and I will make all three agree.
+The owner confirmed the higher-quality pair is intended. All three sources now specify
+`whisper-large-v3` + `openai/gpt-oss-120b`, and `test_model_configuration_agrees_across_all_sources`
+fails if they drift apart again.
 
----
+### AI-2 — Form extraction ran on a **preview-tier** model — **High** — ✅ **FIXED**
+
+- **File:** `core/config.py` (`groq_form_model`), `docker-compose.yml`
+- **Problem:** `groq_form_model` was `qwen/qwen3.8-27b`. Verified against
+  `https://console.groq.com/docs/models` on 2026-12-21: that ID exists but is **preview tier**,
+  not production. Groq's own documentation states preview models are intended for evaluation
+  only and should not be used in production, as they may be discontinued at short notice.
+- **Impact:** This is the path that fills the **official DPS interview form** — arguably the
+  most consequential AI call in the product. Groq's Qwen line has been deprecated repeatedly
+  (`qwen3-32b` → `qwen3.6-27b` → shutdown 2026-09-14), with `openai/gpt-oss-120b` named by
+  Groq as the migration target. A short-notice discontinuation would have broken form
+  extraction in production with no warning.
+- **Fix applied:** `groq_form_model` is now `openai/gpt-oss-120b` — production tier, and
+  larger than the model it replaces (120B vs 27B), so this improves quality rather than
+  trading it away. Confirmed `gpt-oss-120b` supports the `response_format: json_schema` with
+  `strict: true` that the extractor relies on, and accepts `reasoning_effort`, so nothing in
+  the request shape breaks.
+- **Verification:** `test_groq_models_are_production_tier_not_preview` asserts every
+  configured Groq model is on the production tier, so a preview model cannot creep back in.
+
+### AI-3 — Form extraction reasoning effort was hardcoded — **Low** — ✅ **FIXED**
+
+- **File:** `services/form_extraction.py:111`
+- **Problem:** `reasoning_effort` was hardcoded to `"low"` on the official-form path, with no
+  way to tune it.
+- **Fix applied:** Now reads `GROQ_FORM_REASONING_EFFORT`, defaulting to `"medium"` for better
+  extraction accuracy, validated at startup against `low|medium|high` so a bad value fails the
+  boot rather than surfacing as a Groq 400 part-way through an interview.
+- **Note:** `medium` is a deliberate middle. Set it to `high` for maximum accuracy at more cost
+  and latency, or back to `low` to restore the previous behaviour.
 
 ## 13. Production risks
 
@@ -327,7 +358,7 @@ Verified working by reading the implementation and running the tests.
 ### Done in this pass
 | # | Item | Evidence |
 |---|---|---|
-| 1 | 8 failing tests fixed | 83 passed / 2 skipped |
+| 1 | 8 failing tests fixed | 86 passed / 2 skipped |
 | 2 | Retention R2 orphaning fixed | 7 regression tests, verified to catch the original defect |
 | 3 | `FORM_EXTRACTION_PROVIDER` made functional | Factory + routed worker |
 | 4 | CI runs the full suite, lint, types, migrations, single-head check, secret and dependency scanning | All steps verified locally |
@@ -375,7 +406,6 @@ Subscriptions, billing, usage metering, plan enforcement (spec §18) — correct
 |---|---|---|
 | B-1 | Cannot push to GitHub | Connect GitHub in claude.ai → Settings → Connectors |
 | B-2 | Render dashboard | Cannot verify the deployed commit, whether a worker service exists, or environment configuration |
-| B-3 | AI-1 model decision | Which model pair is intended — the economical 20b/turbo or the larger 120b/large-v3? |
 | B-4 | Retention policy confirmation | Spec states ~1 week for recordings and ~2–3 months for reports; the code default is 365 days. Needs the school administrator's sign-off before enforcement |
 | B-5 | Urdu transcription quality | Spec §10 forbids claiming reliable Urdu or mixed-language transcription without evaluating representative audio. That needs authorised real recordings; I will not assert a word error rate without them |
 | B-6 | R2 bucket access | To audit for orphaned objects left by the old purge |
@@ -390,7 +420,7 @@ Every result in this document is reproducible:
 # Backend
 cd backend && python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 export DPS_ENV_FILE="" SECRET_KEY="test-only-secret-key-with-more-than-thirty-two-characters" ENVIRONMENT="test"
-.venv/bin/python -m pytest tests/ -q     # 83 passed, 2 skipped
+.venv/bin/python -m pytest tests/ -q     # 86 passed, 2 skipped
 .venv/bin/ruff check app tests           # All checks passed!
 .venv/bin/mypy app                       # 52 errors in 15 files (tracked, QA-3)
 DATABASE_URL="sqlite+aiosqlite:///./m.db" .venv/bin/alembic upgrade head

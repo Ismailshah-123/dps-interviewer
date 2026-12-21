@@ -70,3 +70,14 @@ def test_list_settings_accept_comma_separated_env(monkeypatch):
     s = Settings(secret_key="x" * 40)
     assert s.cors_origins == ["http://localhost:5173", "https://interviews.example.org"]
     assert s.allowed_audio_mime_types == ["audio/webm", "audio/ogg"]
+
+
+def test_invalid_form_reasoning_effort_is_rejected_at_startup():
+    """Catch a bad value at boot rather than as a Groq 400 part-way through an interview."""
+    with pytest.raises(ValidationError):
+        Settings(**base(groq_form_reasoning_effort="extreme"))
+
+
+def test_valid_form_reasoning_efforts_are_accepted():
+    for effort in ("low", "medium", "high"):
+        assert Settings(**base(groq_form_reasoning_effort=effort)).groq_form_reasoning_effort == effort
