@@ -24,7 +24,6 @@ from app.db.session import SessionLocal
 from app.models.models import AuditEvent
 from app.services.audit import AuditEventImmutable, record_audit
 
-
 # --- layer 2: the ORM guard --------------------------------------------------------
 
 
