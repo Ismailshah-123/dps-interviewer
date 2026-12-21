@@ -1,4 +1,3 @@
-import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -13,11 +12,33 @@ from app.core.rate_limit import limiter
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.db.tenant_session import TenantContext
-from app.models.models import Organization, PasswordResetToken, RefreshSession, Role, User
+from app.models.models import (
+    Invitation,
+    InvitationStatus,
+    Membership,
+    Organization,
+    OrgRole,
+    PasswordResetToken,
+    RefreshSession,
+    Role,
+    User,
+)
 from app.schemas.common import TokenPair, UserOut
 from app.services.audit import record_audit
 from app.services.auth import authenticate, create_user, issue_tokens, rotate_refresh_token
+from app.services.security_tokens import hash_token
 from app.services.tenancy import ensure_membership
+
+# The deprecated global User.role still exists on the model, so an invited member needs a
+# coherent value for it until the phase 4 contract migration drops the column. This is the
+# inverse of LEGACY_ROLE_TO_ORG_ROLE in services/permissions.py.
+LEGACY_ORG_ROLE_TO_ROLE = {
+    OrgRole.SCHOOL_ADMIN.value: Role.ADMIN.value,
+    OrgRole.PRINCIPAL.value: Role.PRINCIPAL.value,
+    OrgRole.HR_MANAGER.value: Role.INTERVIEWER.value,
+    OrgRole.INTERVIEWER.value: Role.INTERVIEWER.value,
+    OrgRole.REVIEWER.value: Role.REVIEWER.value,
+}
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 class LoginRequest(BaseModel): email: str = Field(min_length=3, max_length=320); password: str = Field(min_length=1, max_length=256)
@@ -84,7 +105,7 @@ async def request_reset(request: Request, body: PasswordResetRequest, db: AsyncS
             PasswordResetToken.user_id == user.id,
             PasswordResetToken.used_at.is_(None),
         ).values(used_at=now))
-        raw_hash = hashlib.sha256(token.encode()).hexdigest()
+        raw_hash = hash_token(token)
         db.add(PasswordResetToken(user_id=user.id, token_hash=raw_hash, expires_at=now+timedelta(minutes=30)))
         await record_audit(db, actor_user_id=user.id, action='auth.password_reset_requested', resource_type='user', resource_id=user.id)
         await db.commit()
@@ -95,7 +116,7 @@ async def request_reset(request: Request, body: PasswordResetRequest, db: AsyncS
 
 @router.post('/password-reset/confirm')
 async def confirm_reset(body: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
-    token_hash = hashlib.sha256(body.token.encode()).hexdigest()
+    token_hash = hash_token(body.token)
     row = await db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
     now = datetime.now(UTC)
     if not row or row.used_at or row.expires_at <= now: raise HTTPException(status_code=400, detail='Invalid or expired reset token')
@@ -122,3 +143,80 @@ async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), adm
     membership = await ensure_membership(db, user, organization)
     await record_audit(db, actor_user_id=admin.id, action='user.created', resource_type='user', resource_id=user.id, metadata={'organization_id': str(organization.id), 'membership_role': membership.role})
     await db.commit(); await db.refresh(user); return user
+
+
+class InvitationAccept(BaseModel):
+    token: str = Field(min_length=10, max_length=256)
+    full_name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=12, max_length=256)
+
+
+@router.post('/invitations/accept', status_code=201)
+@limiter.limit(lambda: settings.rate_limit_login)
+async def accept_invitation(request: Request, body: InvitationAccept, db: AsyncSession = Depends(get_db)):
+    """Join an organization with an invitation token.
+
+    Unauthenticated by design: the token IS the proof, which is why only its hash is
+    stored and why this route is rate limited like a credential endpoint.
+
+    Every failure returns the same message. Distinguishing "no such token" from "expired"
+    or "already used" would let a holder of one token probe for others.
+    """
+    invalid = HTTPException(status_code=400, detail='This invitation link is not valid or has expired')
+
+    invitation = await db.scalar(select(Invitation).where(Invitation.token_hash == hash_token(body.token)))
+    if invitation is None or invitation.status != InvitationStatus.PENDING.value:
+        raise invalid
+
+    expires_at = invitation.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at < datetime.now(UTC):
+        invitation.status = InvitationStatus.EXPIRED.value
+        await db.commit()
+        raise invalid
+
+    organization = await db.get(Organization, invitation.organization_id)
+    if organization is None or organization.status == 'suspended':
+        raise invalid
+
+    user = await db.scalar(select(User).where(User.email == invitation.email))
+    if user is None:
+        # The invited email is authoritative; a different address in the body would let a
+        # token be redeemed for an account its sender never approved.
+        user = User(
+            email=invitation.email,
+            full_name=body.full_name,
+            password_hash=hash_password(body.password),
+            role=LEGACY_ORG_ROLE_TO_ROLE.get(invitation.role, Role.INTERVIEWER.value),
+        )
+        db.add(user)
+        await db.flush()
+
+    existing = await db.scalar(select(Membership).where(
+        Membership.user_id == user.id,
+        Membership.organization_id == invitation.organization_id,
+    ))
+    if existing is None:
+        db.add(Membership(
+            user_id=user.id,
+            organization_id=invitation.organization_id,
+            role=invitation.role,
+            branch_id=invitation.branch_id,
+            is_active=True,
+            invited_by=invitation.invited_by,
+        ))
+
+    invitation.status = InvitationStatus.ACCEPTED.value
+    invitation.accepted_at = datetime.now(UTC)
+
+    await record_audit(
+        db,
+        actor_user_id=user.id,
+        action='invitation.accepted',
+        resource_type='invitation',
+        resource_id=invitation.id,
+        metadata={'organization_id': str(invitation.organization_id), 'role': invitation.role},
+    )
+    await db.commit()
+    return {'email': user.email, 'organization_id': str(invitation.organization_id), 'role': invitation.role}

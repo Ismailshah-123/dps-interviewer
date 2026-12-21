@@ -19,6 +19,7 @@ from app.api import (
     health,
     interviews,
     meta,
+    organizations,
     processing,
     recordings,
     reviews,
@@ -203,5 +204,5 @@ async def metrics():
 @app.get("/")
 async def root(): return {"name": settings.app_name, "version": "0.18.0", "docs": "/docs", "api": "/api/v1"}
 
-for router in [health.router, meta.router, auth.router, users.router, candidates.router, interviews.router, recordings.router, processing.router, templates.router, transcripts.router, summaries.router, forms.router, reviews.router, admin.router]:
+for router in [health.router, meta.router, auth.router, users.router, candidates.router, interviews.router, recordings.router, processing.router, templates.router, transcripts.router, summaries.router, forms.router, reviews.router, admin.router, organizations.router]:
     app.include_router(router, prefix="/api/v1")
