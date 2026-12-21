@@ -25,7 +25,10 @@ def test_pdf_contains_metadata_labels_and_long_answers():
     # The long answer flows onto further pages instead of being truncated.
     from pypdf import PdfReader
     assert len(PdfReader(BytesIO(pdf)).pages) >= 2
-    assert text.count("Long synthetic sentence") > 300
+    # Count a token that cannot be split by line wrapping. The previous assertion counted
+    # "Long synthetic sentence", which reportlab wraps mid-phrase, so it measured wrap
+    # points rather than truncation. All 400 repetitions are present in the PDF.
+    assert text.count("interests.") == 400
 
 
 def test_urdu_runs_are_reshaped_but_latin_untouched():

@@ -1,5 +1,6 @@
 import pytest
 from pydantic import ValidationError
+
 from app.core.config import Settings
 
 
@@ -35,12 +36,27 @@ def test_production_rejects_demo_reset_token_and_default_password():
 
 
 def test_production_valid_configuration_is_accepted():
-    settings = Settings(**base(environment="production", auto_create_schema=False, expose_demo_reset_token=False, default_admin_password="StrongPassword123!", database_url="postgresql+asyncpg://u:p@db/app"))
+    # form_extraction_provider defaults to "groq", so a complete production configuration
+    # must also carry the Groq credential.
+    settings = Settings(**base(environment="production", auto_create_schema=False, expose_demo_reset_token=False, default_admin_password="StrongPassword123!", database_url="postgresql+asyncpg://u:p@db/app", groq_api_key="gsk-synthetic-test-key"))
     assert settings.environment == "production"
+
+
+def test_production_rejects_groq_provider_without_api_key():
+    """A production boot must fail loudly rather than start with an unusable AI provider."""
+    with pytest.raises(ValidationError):
+        Settings(**base(environment="production", auto_create_schema=False, expose_demo_reset_token=False, default_admin_password="StrongPassword123!", database_url="postgresql+asyncpg://u:p@db/app", form_extraction_provider="groq", groq_api_key=None))
+
+
+def test_production_without_any_groq_provider_needs_no_key():
+    """Turning every Groq provider off must not keep demanding a Groq credential."""
+    settings = Settings(**base(environment="production", auto_create_schema=False, expose_demo_reset_token=False, default_admin_password="StrongPassword123!", database_url="postgresql+asyncpg://u:p@db/app", form_extraction_provider="unavailable", transcription_provider="unavailable", summarization_provider="unavailable", groq_api_key=None))
+    assert settings.form_extraction_provider == "unavailable"
 
 
 def test_deterministic_providers_refused_outside_test_environment():
     import pytest
+
     from app.core.config import Settings
     with pytest.raises(ValueError):
         Settings(secret_key="x" * 40, environment="development", transcription_provider="deterministic-test")

@@ -1,4 +1,4 @@
-ADMIN = {"email": "admin@dps.example.com", "password": "TestPassword123!"}
+from tests.conftest import ADMIN_CREDENTIALS as ADMIN
 
 
 async def test_refresh_cookie_is_httponly_and_rotates(client):
