@@ -1,47 +1,47 @@
 
 import asyncio
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select, or_
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.summarization.prompt import clean_summary
 from app.core.config import settings
-from app.db.session import SessionLocal
-from app.models.models import (
-    ProcessingJob,
-    Interview,
-    Candidate,
-    Recording,
-    Transcript,
-    TranscriptSegment,
-    Summary,
-    InterviewTemplateVersion,
-    InterviewForm,
-    InterviewFormFieldValue,
-    InterviewStatus,
-    ConsentRecord,
-)
-from app.services.storage.factory import get_storage
-from app.services.transcription.factory import get_transcription_provider
-from app.services.summarization.factory import get_summarization_provider
-from app.services.form_extraction import DPSFormExtractor
-from app.services.workflow import transition
-from app.services.audit import record_audit
 from app.core.observability import (
     job_completed,
     job_failed,
-    job_retried,
     job_recovered,
+    job_retried,
     job_running,
 )
+from app.db.session import SessionLocal
+from app.models.models import (
+    Candidate,
+    ConsentRecord,
+    Interview,
+    InterviewForm,
+    InterviewFormFieldValue,
+    InterviewStatus,
+    InterviewTemplateVersion,
+    ProcessingJob,
+    Recording,
+    Summary,
+    Transcript,
+    TranscriptSegment,
+)
+from app.services.audit import record_audit
+from app.services.form_extraction_factory import get_form_extraction_provider
 from app.services.groq import GroqProviderError
+from app.services.storage.factory import get_storage
+from app.services.summarization.factory import get_summarization_provider
+from app.services.summarization.prompt import clean_summary
+from app.services.transcription.factory import get_transcription_provider
+from app.services.workflow import transition
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def retry_delay(attempt: int) -> timedelta:
@@ -751,7 +751,7 @@ class JobProcessor:
                 )
             ).all()
 
-            extractor = DPSFormExtractor()
+            extractor = get_form_extraction_provider()
 
             heartbeat = asyncio.create_task(
                 _heartbeat_loop(job.id)
