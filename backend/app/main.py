@@ -7,6 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import select
 
 from app.api import (
@@ -32,6 +34,7 @@ from app.core.observability import (
     request_failed,
     request_started,
 )
+from app.core.rate_limit import limiter, rate_limit_handler
 from app.core.request_context import correlation_id
 from app.core.security import hash_password
 from app.db.session import SessionLocal, engine
@@ -138,6 +141,11 @@ async def lifespan(app: FastAPI):
         await engine.dispose()
 
 app = FastAPI(title=settings.app_name, version="0.18.0", docs_url="/docs", redoc_url="/redoc", lifespan=lifespan)
+# IP-based rate limiting. The per-account lockout in services/auth.py protects ONE account
+# from many guesses; this protects many accounts from ONE source. See core/rate_limit.py.
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","PUT","DELETE","OPTIONS"], allow_headers=["Authorization","Content-Type","X-Correlation-ID"])
 
 @app.exception_handler(RequestValidationError)

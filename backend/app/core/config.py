@@ -55,6 +55,19 @@ class Settings(BaseSettings):
     groq_retry_backoff_seconds: int = 5
     # Default organization created at first boot. Must match the values the phase 2
     # backfill migration uses, so a fresh install and a migrated install agree.
+    # Rate limiting. slowapi was a shipped dependency that nothing used; these switch it on.
+    rate_limit_enabled: bool = True
+    rate_limit_default: str = "300/minute"
+    rate_limit_login: str = "10/minute"
+    rate_limit_refresh: str = "30/minute"
+    rate_limit_password_reset: str = "5/hour"
+    # in-memory is per-process. With more than one instance, point this at Redis so the
+    # limit is shared rather than multiplied by the instance count.
+    rate_limit_storage_uri: str = "memory://"
+    # Only enable behind a proxy that overwrites X-Forwarded-For (Render does). Enabling
+    # it on a directly exposed service lets a caller forge the header and bypass limits.
+    trust_forwarded_for: bool = True
+
     default_organization_slug: str = "dps"
     default_organization_name: str = "Delhi Public School"
     default_school_name: str = "Delhi Public School"

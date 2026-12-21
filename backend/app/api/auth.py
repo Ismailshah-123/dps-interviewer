@@ -2,13 +2,14 @@ import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_context, require_roles
 from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.db.tenant_session import TenantContext
@@ -39,7 +40,8 @@ def _set_refresh_cookie(response: Response, token: str):
 
 
 @router.post('/login', response_model=TokenPair)
-async def login(body: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
+@limiter.limit(lambda: settings.rate_limit_login)
+async def login(request: Request, body: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
     user = await authenticate(db, body.email, body.password)
     if not user: raise HTTPException(status_code=401, detail='Invalid credentials')
     access, refresh = await issue_tokens(db, user); await record_audit(db, actor_user_id=user.id, action='auth.login', resource_type='user', resource_id=user.id, commit=True)
@@ -47,7 +49,8 @@ async def login(body: LoginRequest, response: Response, db: AsyncSession = Depen
     return TokenPair(access_token=access, refresh_token=refresh)
 
 @router.post('/refresh', response_model=TokenPair)
-async def refresh(response: Response, body: RefreshRequest | None = None, db: AsyncSession = Depends(get_db), dps_refresh: str | None = Cookie(default=None)):
+@limiter.limit(lambda: settings.rate_limit_refresh)
+async def refresh(request: Request, response: Response, body: RefreshRequest | None = None, db: AsyncSession = Depends(get_db), dps_refresh: str | None = Cookie(default=None)):
     raw = (body.refresh_token if body else None) or dps_refresh
     if not raw: raise HTTPException(status_code=401, detail='Invalid refresh token')
     try: access, token = await rotate_refresh_token(db, raw)
@@ -71,7 +74,8 @@ async def logout(response: Response, body: RefreshRequest | None = None, db: Asy
     return {'message':'Logged out'}
 
 @router.post('/password-reset/request')
-async def request_reset(body: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(lambda: settings.rate_limit_password_reset)
+async def request_reset(request: Request, body: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.email == body.email.lower().strip()))
     token = secrets.token_urlsafe(48)
     if user and user.is_active:
