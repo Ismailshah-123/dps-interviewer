@@ -1,12 +1,15 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import select
+
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models.models import Interview, Recording
+from app.models.models import Recording
 from app.services.storage.local import LocalPrivateStorage
 
+
 async def purge_old_recordings(dry_run: bool = True) -> dict:
-    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
     storage = LocalPrivateStorage()
     deleted = 0
     missing = 0

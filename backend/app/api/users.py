@@ -1,14 +1,15 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import require_roles
 from app.db.session import get_db
-from app.models.models import User, Role
-from app.services.audit import record_audit
-from app.services.auth import create_user
+from app.models.models import Role, User
 from app.schemas.common import UserPage
+from app.services.audit import record_audit
 
 router=APIRouter(prefix='/users', tags=['users'])
 class UserUpdate(BaseModel):

@@ -1,8 +1,10 @@
 import os
 from functools import lru_cache
 from typing import Annotated
+
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
 
 class Settings(BaseSettings):
     app_name: str = "DPS AI Interview System"

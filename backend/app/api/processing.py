@@ -1,12 +1,14 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.models import Interview, ProcessingJob, Role, User
-from app.workers.processor import run_pending_jobs_once
 from app.services.authorization import assert_interview_access
+from app.workers.processor import run_pending_jobs_once
 
 router = APIRouter(prefix="/processing", tags=["processing"])
 

@@ -1,21 +1,48 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from app.core.config import settings
-from app.db.session import engine, SessionLocal
-from app.models.models import User, InterviewTemplate, InterviewTemplateVersion, Role
-from app.core.security import hash_password
-from app.core.request_context import correlation_id
-from app.services.workflow import InvalidTransition
-from app.core.observability import configure_logging, request_started, request_failed, request_duration
-from app.services.templates.default import DEFAULT_TEMPLATE_NAME, DEFAULT_TEMPLATE_DESCRIPTION, DEFAULT_FIELDS, DEFAULT_TEMPLATE_VERSION
-from app.api import auth, candidates, interviews, recordings, processing, templates, transcripts, forms, reviews, admin, health, users, summaries, meta
 from sqlalchemy import select
+
+from app.api import (
+    admin,
+    auth,
+    candidates,
+    forms,
+    health,
+    interviews,
+    meta,
+    processing,
+    recordings,
+    reviews,
+    summaries,
+    templates,
+    transcripts,
+    users,
+)
+from app.core.config import settings
+from app.core.observability import (
+    configure_logging,
+    request_duration,
+    request_failed,
+    request_started,
+)
+from app.core.request_context import correlation_id
+from app.core.security import hash_password
+from app.db.session import SessionLocal, engine
+from app.models.models import InterviewTemplate, InterviewTemplateVersion, Role, User
+from app.services.templates.default import (
+    DEFAULT_FIELDS,
+    DEFAULT_TEMPLATE_DESCRIPTION,
+    DEFAULT_TEMPLATE_NAME,
+    DEFAULT_TEMPLATE_VERSION,
+)
+from app.services.workflow import InvalidTransition
 
 configure_logging()
 
@@ -73,8 +100,8 @@ async def run_inline_worker():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from app.db.base import Base
     import app.models.models  # noqa
+    from app.db.base import Base
 
     worker_task = None
 

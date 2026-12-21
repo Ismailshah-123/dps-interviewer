@@ -3,8 +3,10 @@ import math
 import threading
 import time
 from pathlib import Path
-from .base import TranscriptionProvider, TranscriptionResult, TranscriptionSegment
+
 from app.core.config import settings
+
+from .base import TranscriptionProvider, TranscriptionResult, TranscriptionSegment
 
 # Loading Whisper weights takes seconds and hundreds of MB; keep one model per worker process.
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
@@ -59,7 +61,7 @@ class FasterWhisperProvider(TranscriptionProvider):
         )
         output = []
         texts = []
-        for i, seg in enumerate(segments):
+        for seg in segments:
             text = seg.text.strip()
             if not text:
                 continue

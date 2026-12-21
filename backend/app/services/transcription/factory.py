@@ -1,7 +1,8 @@
 from .base import TranscriptionProvider
-from .faster_whisper_provider import FasterWhisperProvider
 from .deterministic import DeterministicTranscriptionProvider
+from .faster_whisper_provider import FasterWhisperProvider
 from .groq_provider import GroqTranscriptionProvider
+
 
 class UnavailableTranscriptionProvider(TranscriptionProvider):
     name = "unavailable"

@@ -3,10 +3,10 @@ import time
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import settings
-from app.core.observability import ai_requests, ai_failures, ai_duration
+from app.core.observability import ai_duration, ai_failures, ai_requests
 from app.services.groq import GroqProviderError
 
 FIELD_IDS = [

@@ -1,15 +1,25 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Candidate, Interview, InterviewForm, InterviewFormFieldValue, InterviewTemplateVersion, Summary, Role, User
-from app.schemas.common import FormOut, FormFieldOut, FormFieldUpdate
-from app.services.pdf.generator import InterviewPDFGenerator
+from app.models.models import (
+    Candidate,
+    Interview,
+    InterviewForm,
+    InterviewFormFieldValue,
+    InterviewTemplateVersion,
+    Summary,
+    User,
+)
+from app.schemas.common import FormFieldOut, FormFieldUpdate, FormOut
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, assert_can_edit_interview
+from app.services.authorization import assert_can_edit_interview, assert_interview_access
+from app.services.pdf.generator import InterviewPDFGenerator
 
 router = APIRouter(prefix="/forms", tags=["forms"])
 

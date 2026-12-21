@@ -1,17 +1,20 @@
-from datetime import datetime, timedelta, timezone
-import hashlib, secrets
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.session import get_db
-from app.services.auth import authenticate, issue_tokens, rotate_refresh_token, create_user
+
 from app.api.deps import get_current_user, require_roles
-from app.models.models import User, Role, PasswordResetToken, RefreshSession
-from app.schemas.common import TokenPair, UserOut
-from app.core.security import hash_password
 from app.core.config import settings
+from app.core.security import hash_password
+from app.db.session import get_db
+from app.models.models import PasswordResetToken, RefreshSession, Role, User
+from app.schemas.common import TokenPair, UserOut
 from app.services.audit import record_audit
+from app.services.auth import authenticate, create_user, issue_tokens, rotate_refresh_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 class LoginRequest(BaseModel): email: str = Field(min_length=3, max_length=320); password: str = Field(min_length=1, max_length=256)
@@ -60,7 +63,7 @@ async def logout(response: Response, body: RefreshRequest | None = None, db: Asy
     except Exception: return {'message':'Logged out'}
     session = await db.scalar(select(RefreshSession).where(RefreshSession.token_jti == payload.get('jti')))
     if session and str(session.user_id) == str(payload.get('sub')):
-        session.revoked_at = datetime.now(timezone.utc)
+        session.revoked_at = datetime.now(UTC)
         await record_audit(db, actor_user_id=session.user_id, action='auth.logout', resource_type='user', resource_id=session.user_id)
         await db.commit()
     return {'message':'Logged out'}
@@ -70,7 +73,7 @@ async def request_reset(body: PasswordResetRequest, db: AsyncSession = Depends(g
     user = await db.scalar(select(User).where(User.email == body.email.lower().strip()))
     token = secrets.token_urlsafe(48)
     if user and user.is_active:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         await db.execute(PasswordResetToken.__table__.update().where(
             PasswordResetToken.user_id == user.id,
             PasswordResetToken.used_at.is_(None),
@@ -88,7 +91,7 @@ async def request_reset(body: PasswordResetRequest, db: AsyncSession = Depends(g
 async def confirm_reset(body: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
     token_hash = hashlib.sha256(body.token.encode()).hexdigest()
     row = await db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if not row or row.used_at or row.expires_at <= now: raise HTTPException(status_code=400, detail='Invalid or expired reset token')
     user = await db.get(User, row.user_id)
     if not user or not user.is_active: raise HTTPException(status_code=400, detail='Invalid or expired reset token')
@@ -103,5 +106,5 @@ async def me(user: User = Depends(get_current_user)): return user
 @router.post('/users', response_model=UserOut)
 async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value))):
     try: user = await create_user(db, body.email, body.full_name, body.password, body.role)
-    except ValueError as exc: raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
     await record_audit(db, actor_user_id=admin.id, action='user.created', resource_type='user', resource_id=user.id); await db.commit(); await db.refresh(user); return user

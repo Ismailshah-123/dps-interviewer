@@ -1,11 +1,11 @@
 import json
 import logging
 import time
-from app.core.request_context import correlation_id
-from contextvars import ContextVar
 from typing import Any
 
-from prometheus_client import Counter, Histogram, Gauge
+from prometheus_client import Counter, Gauge, Histogram
+
+from app.core.request_context import correlation_id
 
 request_started = Counter("dps_http_requests_total", "HTTP requests received", ["method", "path"])
 request_failed = Counter("dps_http_failures_total", "HTTP requests returning errors", ["method", "path", "status"])

@@ -1,14 +1,16 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Interview, Transcript, TranscriptSegment, Role, User
+from app.models.models import Interview, Transcript, TranscriptSegment, User
 from app.schemas.common import TranscriptOut, TranscriptSegmentOut
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, assert_can_edit_interview
+from app.services.authorization import assert_can_edit_interview, assert_interview_access
 
 router = APIRouter(prefix="/transcriptions", tags=["transcriptions"])
 class SegmentEdit(BaseModel):

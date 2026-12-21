@@ -1,4 +1,3 @@
-import os
 import pytest
 
 
@@ -12,6 +11,7 @@ def test_production_rejects_groq_without_key(monkeypatch):
     monkeypatch.setenv("TRANSCRIPTION_PROVIDER", "groq")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     from pydantic import ValidationError
+
     from app.core.config import Settings
     with pytest.raises(ValidationError, match="groq_api_key"):
         Settings()

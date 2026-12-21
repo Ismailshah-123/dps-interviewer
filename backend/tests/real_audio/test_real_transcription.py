@@ -5,10 +5,9 @@ Never part of the default suite.
 """
 import asyncio
 import os
+import re
 import time
 from pathlib import Path
-
-import re
 
 import pytest
 

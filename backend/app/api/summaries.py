@@ -1,12 +1,13 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Interview, Summary, Role, User
+from app.models.models import Interview, Role, Summary, User
 from app.schemas.common import SummaryOut
-from app.services.authorization import assert_interview_access
 
 router=APIRouter(prefix='/summaries',tags=['summaries'])
 @router.get('/{interview_id}',response_model=SummaryOut)

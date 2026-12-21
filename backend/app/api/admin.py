@@ -1,18 +1,29 @@
 import asyncio
 import os
 import re
+from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, func, or_, and_
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import require_roles
 from app.db.session import get_db
-from app.services.retention import purge_old_recordings
+from app.models.models import (
+    AuditEvent,
+    Candidate,
+    Interview,
+    ProcessingJob,
+    Recording,
+    Role,
+    StoredDocument,
+    User,
+)
 from app.services.audit import record_audit
-from app.models.models import AuditEvent, Candidate, Interview, ProcessingJob, Recording, StoredDocument, Role, User
-from app.services.storage.factory import get_storage
 from app.services.pdf.archive import create_final_interview_pdf
+from app.services.retention import purge_old_recordings
+from app.services.storage.factory import get_storage
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 @router.get("/jobs")
@@ -44,13 +55,13 @@ async def purge_recordings(dry_run: bool = True, admin: User = Depends(require_r
 
 @router.post("/jobs/{job_id}/retry")
 async def retry_job(job_id: str, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value))):
+    from datetime import datetime
     from uuid import UUID
-    from datetime import datetime, timezone
     try:
         uid = UUID(job_id)
-    except ValueError:
+    except ValueError as exc:
         from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Invalid job id")
+        raise HTTPException(status_code=400, detail="Invalid job id") from exc
     job = await db.get(ProcessingJob, uid)
     if not job:
         from fastapi import HTTPException
@@ -59,7 +70,7 @@ async def retry_job(job_id: str, db: AsyncSession = Depends(get_db), admin: User
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail=f"Cannot retry job in status {job.status}")
     job.status = "queued"
-    job.next_attempt_at = datetime.now(timezone.utc)
+    job.next_attempt_at = datetime.now(UTC)
     job.locked_at = None
     job.heartbeat_at = None
     job.error_code = None

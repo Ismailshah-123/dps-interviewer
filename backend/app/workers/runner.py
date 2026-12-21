@@ -1,8 +1,8 @@
 import asyncio
 import logging
 import signal
+
 from app.core.config import settings
-from app.core.observability import job_running
 from app.workers.processor import run_pending_jobs_once
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ async def main():
             logger.exception("worker_iteration_failed", extra={"event": "worker.iteration_failed"})
         try:
             await asyncio.wait_for(stop.wait(), timeout=settings.worker_poll_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
     logger.info("worker_stopping", extra={"event": "worker.stopping"})
     await asyncio.sleep(min(settings.worker_shutdown_seconds, 2))

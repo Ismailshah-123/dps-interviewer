@@ -1,4 +1,11 @@
-from app.schemas.common import CandidatePage, InterviewPage, PaginationMeta
+from app.schemas.common import (
+    CandidatePage,
+    CandidateUpdate,
+    InterviewPage,
+    PaginationMeta,
+    UserPage,
+)
+
 
 def test_pagination_meta_contract():
     meta = PaginationMeta(total=101, skip=50, limit=50, has_more=True)
@@ -13,9 +20,6 @@ def test_candidate_page_contract():
 def test_interview_page_contract():
     page = InterviewPage(items=[], meta={"total": 0, "skip": 0, "limit": 50, "has_more": False})
     assert page.meta.total == 0
-
-from app.schemas.common import UserPage
-from app.schemas.common import CandidateUpdate
 
 
 def test_user_page_is_paginated_contract():

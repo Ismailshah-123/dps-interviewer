@@ -1,7 +1,9 @@
 from types import SimpleNamespace
 from uuid import uuid4
+
 import pytest
 from fastapi import HTTPException
+
 from app.models.models import InterviewStatus, Role
 from app.services.authorization import assert_can_edit_interview, assert_interview_access
 

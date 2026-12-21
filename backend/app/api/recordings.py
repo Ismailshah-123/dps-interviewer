@@ -1,16 +1,26 @@
 from uuid import UUID, uuid4
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.models import Interview, InterviewStatus, Recording, ProcessingJob, Role, User, ConsentRecord
+from app.models.models import (
+    ConsentRecord,
+    Interview,
+    InterviewStatus,
+    ProcessingJob,
+    Recording,
+    Role,
+    User,
+)
 from app.schemas.common import RecordingOut
-from app.services.storage.factory import get_storage
-from app.services.workflow import transition
 from app.services.audit import record_audit
 from app.services.authorization import assert_interview_access
+from app.services.storage.factory import get_storage
+from app.services.workflow import transition
 
 router = APIRouter(prefix="/recordings", tags=["recordings"])
 storage = get_storage()
@@ -36,7 +46,7 @@ async def upload_recording(interview_id: UUID, file: UploadFile = File(...), db:
     except ValueError as exc:
         interview.status = InterviewStatus.FAILED.value
         await db.commit()
-        raise HTTPException(status_code=413, detail=str(exc))
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     if not storage.validate_audio_header(key, mime_type):
         storage.delete(key)
         interview.status = InterviewStatus.FAILED.value

@@ -1,6 +1,5 @@
-from datetime import datetime, timezone
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import UTC, datetime
+
 from app.models.models import Interview, InterviewStatus
 
 ALLOWED = {
@@ -33,6 +32,6 @@ def transition(interview: Interview, target: str):
         raise InvalidTransition(f"Invalid interview transition: {interview.status} -> {target}")
     interview.status = target
     if target == InterviewStatus.SUBMITTED.value:
-        interview.submitted_at = datetime.now(timezone.utc)
+        interview.submitted_at = datetime.now(UTC)
     if target == InterviewStatus.FINALIZED.value:
-        interview.finalized_at = datetime.now(timezone.utc)
+        interview.finalized_at = datetime.now(UTC)

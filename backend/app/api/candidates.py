@@ -1,11 +1,14 @@
+from datetime import UTC
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, or_, func
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Candidate, User, Role
-from app.schemas.common import CandidateCreate, CandidateUpdate, CandidateOut, CandidatePage, PaginationMeta
+from app.models.models import Candidate, Role, User
+from app.schemas.common import CandidateCreate, CandidateOut, CandidatePage, CandidateUpdate
 from app.services.authorization import REVIEW_ROLES
 
 router = APIRouter(prefix="/candidates", tags=["candidates"])
@@ -14,8 +17,8 @@ def can_access(candidate: Candidate, user: User):
     return user.role == Role.ADMIN.value or candidate.assigned_interviewer_id == user.id or user.role in REVIEW_ROLES
 
 def datetime_now():
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc)
+    from datetime import datetime
+    return datetime.now(UTC)
 
 @router.post("", response_model=CandidateOut, status_code=201)
 async def create(body: CandidateCreate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):

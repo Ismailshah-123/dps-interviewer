@@ -1,15 +1,37 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from datetime import datetime, timezone, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func, case
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
-from app.models.models import Candidate, ConsentRecord, Interview, InterviewForm, InterviewFormFieldValue, InterviewStatus, Role, User, InterviewTemplateVersion, InterviewReview
-from app.schemas.common import InterviewCreate, InterviewOut, ConsentCreate, InterviewPage, InterviewStats
-from app.services.workflow import transition
+from app.models.models import (
+    Candidate,
+    ConsentRecord,
+    Interview,
+    InterviewForm,
+    InterviewReview,
+    InterviewStatus,
+    InterviewTemplateVersion,
+    Role,
+    User,
+)
+from app.schemas.common import (
+    ConsentCreate,
+    InterviewCreate,
+    InterviewOut,
+    InterviewPage,
+    InterviewStats,
+)
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, REVIEW_VISIBLE_STATUSES, REVIEW_ROLES
+from app.services.authorization import (
+    REVIEW_ROLES,
+    REVIEW_VISIBLE_STATUSES,
+    assert_interview_access,
+)
+from app.services.workflow import transition
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
@@ -115,7 +137,7 @@ async def interview_analytics(db: AsyncSession = Depends(get_db), user: User = D
     )).all()
     by_grade = [{"grade": grade or "Unspecified", "count": int(count)} for grade, count in grade_rows]
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=29)
+    cutoff = datetime.now(UTC) - timedelta(days=29)
     daily_rows = (await db.execute(
         _scoped(
             select(func.date(Interview.created_at), func.count(Interview.id))
@@ -188,7 +210,7 @@ async def consent(interview_id: UUID, body: ConsentCreate, db: AsyncSession = De
         existing.status="confirmed"
         existing.notice_version=body.notice_version
         existing.confirmed_by=user.id
-        existing.confirmed_at=datetime.now(timezone.utc)
+        existing.confirmed_at=datetime.now(UTC)
         existing.withdrawn_at=None
     else: db.add(ConsentRecord(interview_id=interview.id, status="confirmed", notice_version=body.notice_version, confirmed_by=user.id))
     await record_audit(db, actor_user_id=user.id, action="consent.confirmed", resource_type="interview", resource_id=interview.id, metadata={"notice_version": body.notice_version})
@@ -201,7 +223,7 @@ async def withdraw_consent(interview_id: UUID, db: AsyncSession = Depends(get_db
     if not consent or consent.status != "confirmed":
         raise HTTPException(status_code=404, detail="Confirmed consent not found")
     consent.status = "withdrawn"
-    consent.withdrawn_at = datetime.now(timezone.utc)
+    consent.withdrawn_at = datetime.now(UTC)
     if interview.status in {InterviewStatus.RECORDING.value, InterviewStatus.DRAFT.value}:
         interview.status = InterviewStatus.CANCELLED.value
     await record_audit(db, actor_user_id=user.id, action="consent.withdrawn", resource_type="interview", resource_id=interview.id)
@@ -235,7 +257,7 @@ async def submit(interview_id: UUID, db: AsyncSession = Depends(get_db), user: U
         transition(interview, InterviewStatus.NEEDS_REVIEW.value)
         form.version_number += 1
     transition(interview, InterviewStatus.SUBMITTED.value)
-    interview.submitted_at = datetime.now(timezone.utc)
+    interview.submitted_at = datetime.now(UTC)
     await record_audit(
         db,
         actor_user_id=user.id,

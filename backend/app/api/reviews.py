@@ -1,15 +1,17 @@
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
-from app.models.models import Interview, InterviewReview, InterviewStatus, Role, User
+from app.models.models import Interview, InterviewReview, InterviewStatus, User
 from app.schemas.common import ReviewCreate, ReviewOut
-from app.services.workflow import transition
 from app.services.audit import record_audit
-from app.services.authorization import assert_interview_access, REVIEW_ROLES
+from app.services.authorization import REVIEW_ROLES, assert_interview_access
 from app.services.pdf.archive import create_final_interview_pdf
+from app.services.workflow import transition
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 

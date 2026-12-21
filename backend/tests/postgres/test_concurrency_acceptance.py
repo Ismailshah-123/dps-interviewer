@@ -5,13 +5,17 @@ These tests are intentionally skipped when PostgreSQL is not provisioned.
 """
 import asyncio
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+
 DB_URL = os.getenv("DPS_TEST_DATABASE_URL")
 if not DB_URL:
     pytest.skip("DPS_TEST_DATABASE_URL is not configured", allow_module_level=True)
+
+# ruff: noqa: E402 -- imports must follow the skip guard above so this module stays
+# collectable without a PostgreSQL instance.
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -51,7 +55,7 @@ async def test_two_workers_cannot_claim_same_job(pg_sessions):
     interview = Interview(id=uuid4(), candidate_id=candidate.id, interviewer_id=user.id, status="queued")
     job = ProcessingJob(
         id=uuid4(), interview_id=interview.id, job_type="transcription", status="queued",
-        max_attempts=3, next_attempt_at=datetime.now(timezone.utc)
+        max_attempts=3, next_attempt_at=datetime.now(UTC)
     )
 
     async with pg_sessions() as db:

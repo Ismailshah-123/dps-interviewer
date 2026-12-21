@@ -1,7 +1,9 @@
 import asyncio
 from pathlib import Path
-from app.services.transcription.deterministic import DeterministicTranscriptionProvider
+
 from app.services.summarization.deterministic import DeterministicSummarizationProvider
+from app.services.transcription.deterministic import DeterministicTranscriptionProvider
+
 
 def test_deterministic_transcription():
     result=asyncio.run(DeterministicTranscriptionProvider().transcribe(Path('fixture.wav')))
