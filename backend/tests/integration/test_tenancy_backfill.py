@@ -12,20 +12,19 @@ for.
 """
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, func, select, text
 
 from app.models.models import (
-    AuditEvent,
     Candidate,
-    Interview,
     InterviewStatus,
     Membership,
     Organization,
-    Recording,
     Role,
     School,
     Subscription,
@@ -74,49 +73,96 @@ def migrated_db(tmp_path):
 
 
 def _seed(db_path):
-    """Seed pre-tenancy rows through the ORM, as the running application would."""
-    engine = create_engine(f"sqlite:///{db_path}")
-    from sqlalchemy.orm import Session
+    """Seed pre-tenancy rows using Core inserts against the columns of THIS revision.
 
-    seeded = {}
-    with Session(engine) as session:
-        users = {}
+    Deliberately not the ORM. Seeding through today's models couples a test of an older
+    migration to the current schema: adding legal_hold to Interview broke every one of
+    these tests, because the ORM tried to insert a column phase 1 does not have. Core
+    inserts naming explicit columns keep each test pinned to the revision it exercises.
+
+    Typed sa.Uuid() columns rather than raw SQL strings: sa.Uuid() stores values on
+    SQLite as CHAR(32) without dashes, so hand-written dashed UUIDs produce joins that
+    fail for reasons the migration is not responsible for.
+    """
+    engine = create_engine(f"sqlite:///{db_path}")
+    ts = sa.DateTime(timezone=True)
+
+    users_t = sa.table(
+        "users",
+        sa.column("id", sa.Uuid()), sa.column("email", sa.String()),
+        sa.column("full_name", sa.String()), sa.column("password_hash", sa.String()),
+        sa.column("role", sa.String()), sa.column("is_active", sa.Boolean()),
+        sa.column("failed_login_count", sa.Integer()),
+        sa.column("created_at", ts), sa.column("updated_at", ts),
+    )
+    candidates_t = sa.table(
+        "candidates",
+        sa.column("id", sa.Uuid()), sa.column("reference_number", sa.String()),
+        sa.column("name", sa.String()), sa.column("metadata_json", sa.JSON()),
+        sa.column("created_by", sa.Uuid()),
+        sa.column("created_at", ts), sa.column("updated_at", ts),
+    )
+    interviews_t = sa.table(
+        "interviews",
+        sa.column("id", sa.Uuid()), sa.column("candidate_id", sa.Uuid()),
+        sa.column("interviewer_id", sa.Uuid()), sa.column("status", sa.String()),
+        sa.column("created_at", ts), sa.column("updated_at", ts),
+    )
+    recordings_t = sa.table(
+        "recordings",
+        sa.column("id", sa.Uuid()), sa.column("interview_id", sa.Uuid()),
+        sa.column("storage_key", sa.String()), sa.column("original_filename", sa.String()),
+        sa.column("mime_type", sa.String()), sa.column("size_bytes", sa.Integer()),
+        sa.column("sha256", sa.String()), sa.column("created_by", sa.Uuid()),
+        sa.column("created_at", ts),
+    )
+    audit_t = sa.table(
+        "audit_events",
+        sa.column("id", sa.Uuid()), sa.column("action", sa.String()),
+        sa.column("resource_type", sa.String()), sa.column("resource_id", sa.String()),
+        sa.column("metadata_json", sa.JSON()), sa.column("created_at", ts),
+    )
+
+    now = datetime.now(UTC)
+    seeded = {"users": {}}
+
+    with engine.begin() as conn:
         for email, role in [
             ("admin@dps.example.com", Role.ADMIN.value),
             ("principal@dps.example.com", Role.PRINCIPAL.value),
             ("interviewer@dps.example.com", Role.INTERVIEWER.value),
             ("reviewer@dps.example.com", Role.REVIEWER.value),
         ]:
-            user = User(email=email, full_name=email, password_hash="x", role=role)
-            session.add(user)
-            users[role] = user
-        session.flush()
+            user_id = uuid.uuid4()
+            seeded["users"][role] = user_id
+            conn.execute(users_t.insert().values(
+                id=user_id, email=email, full_name=email, password_hash="x", role=role,
+                is_active=True, failed_login_count=0, created_at=now, updated_at=now,
+            ))
+
+        admin_id = seeded["users"][Role.ADMIN.value]
+        interviewer_id = seeded["users"][Role.INTERVIEWER.value]
 
         for n in range(5):
-            candidate = Candidate(
-                reference_number=f"DPS-SEED-{n}", name=f"Candidate {n}",
-                metadata_json={}, created_by=users[Role.ADMIN.value].id,
-            )
-            session.add(candidate)
-            session.flush()
-            interview = Interview(
-                candidate_id=candidate.id,
-                interviewer_id=users[Role.INTERVIEWER.value].id,
-                status=InterviewStatus.DRAFT.value,
-            )
-            session.add(interview)
-            session.flush()
-            session.add(Recording(
-                interview_id=interview.id, storage_key=f"seed/{n}.webm",
+            candidate_id, interview_id = uuid.uuid4(), uuid.uuid4()
+            conn.execute(candidates_t.insert().values(
+                id=candidate_id, reference_number=f"DPS-SEED-{n}", name=f"Candidate {n}",
+                metadata_json={}, created_by=admin_id, created_at=now, updated_at=now,
+            ))
+            conn.execute(interviews_t.insert().values(
+                id=interview_id, candidate_id=candidate_id, interviewer_id=interviewer_id,
+                status=InterviewStatus.DRAFT.value, created_at=now, updated_at=now,
+            ))
+            conn.execute(recordings_t.insert().values(
+                id=uuid.uuid4(), interview_id=interview_id, storage_key=f"seed/{n}.webm",
                 original_filename=f"{n}.webm", mime_type="audio/webm", size_bytes=10,
-                sha256="a" * 64, created_by=users[Role.INTERVIEWER.value].id,
+                sha256="a" * 64, created_by=interviewer_id, created_at=now,
             ))
-            session.add(AuditEvent(
-                action="interview.created", resource_type="interview",
-                resource_id=str(interview.id), metadata_json={},
+            conn.execute(audit_t.insert().values(
+                id=uuid.uuid4(), action="interview.created", resource_type="interview",
+                resource_id=str(interview_id), metadata_json={}, created_at=now,
             ))
-        session.commit()
-        seeded["users"] = {r: u.id for r, u in users.items()}
+
     engine.dispose()
     return seeded
 
@@ -226,13 +272,17 @@ def test_backfill_leaves_shared_templates_unattributed(migrated_db):
     """
     db_path, cfg = migrated_db
     engine = create_engine(f"sqlite:///{db_path}")
-    from sqlalchemy.orm import Session
-
-    from app.models.models import InterviewTemplate
-
-    with Session(engine) as session:
-        session.add(InterviewTemplate(name="Platform Default", active=True))
-        session.commit()
+    templates_t = sa.table(
+        "interview_templates",
+        sa.column("id", sa.Uuid()), sa.column("name", sa.String()),
+        sa.column("active", sa.Boolean()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+    )
+    now = datetime.now(UTC)
+    with engine.begin() as conn:
+        conn.execute(templates_t.insert().values(
+            id=uuid.uuid4(), name="Platform Default", active=True, created_at=now,
+        ))
     engine.dispose()
 
     command.upgrade(cfg, PHASE_2)

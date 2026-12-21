@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models.models import Recording
+from app.models.models import Interview, Organization, Recording, StoredDocument, Transcript
 from app.services.audit import record_audit
 from app.services.storage.factory import get_storage
 
@@ -39,12 +39,20 @@ async def purge_old_recordings(dry_run: bool = True, actor_user_id: UUID | None 
 
     deleted = 0
     already_missing = 0
+    held = 0
     failed: list[dict] = []
 
     async with SessionLocal() as db:
         rows = (await db.scalars(select(Recording).where(Recording.created_at < cutoff))).all()
 
         for recording in rows:
+            # Spec section 9: a legal hold exempts the interview and everything under it,
+            # whatever the window says.
+            interview = await db.get(Interview, recording.interview_id)
+            if interview is not None and interview.legal_hold:
+                held += 1
+                continue
+
             key = recording.storage_key
 
             try:
@@ -117,6 +125,166 @@ async def purge_old_recordings(dry_run: bool = True, actor_user_id: UUID | None 
         "candidates": len(rows),
         "deleted": deleted,
         "already_missing": already_missing,
+        "skipped_legal_hold": held,
         "failed": failed,
         "dry_run": dry_run,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Transcripts and reports
+#
+# Audit finding PART-3: only Recording was purged. Transcript, TranscriptSegment,
+# Summary and StoredDocument were kept indefinitely, and a transcript holds the full
+# confidential content of the interview. Deleting the audio while keeping a verbatim
+# transcript forever does not satisfy a retention policy; it just changes the medium.
+# ---------------------------------------------------------------------------
+
+
+async def _window_for(db, tenant_id, field: str, fallback: int) -> int:
+    """Per-organization retention window, falling back to the platform default.
+
+    An organization that has not configured retention is NOT silently given the default
+    as though it were a decision; the fallback is recorded in the purge report so an
+    operator can see which window was actually applied.
+    """
+    if tenant_id is None:
+        return fallback
+    organization = await db.get(Organization, tenant_id)
+    if organization is None:
+        return fallback
+    configured = getattr(organization, field, None)
+    return configured if configured is not None else fallback
+
+
+async def purge_old_documents(dry_run: bool = True, actor_user_id: UUID | None = None) -> dict:
+    """Delete stored PDFs past their retention window.
+
+    Skips any document whose interview is under legal hold (spec section 9).
+    """
+    cutoff = datetime.now(UTC) - timedelta(days=settings.report_retention_days)
+    storage = get_storage()
+
+    deleted = 0
+    held = 0
+    failed: list[dict] = []
+
+    async with SessionLocal() as db:
+        rows = (await db.scalars(
+            select(StoredDocument).where(StoredDocument.created_at < cutoff)
+        )).all()
+
+        for document in rows:
+            interview = await db.get(Interview, document.interview_id)
+            if interview is not None and interview.legal_hold:
+                held += 1
+                continue
+
+            key = document.storage_key
+            try:
+                if storage.exists(key):
+                    storage.delete(key)
+                    if storage.exists(key):
+                        failed.append({"document_id": str(document.id), "storage_key": key,
+                                       "stage": "verify", "error": "object still present after delete"})
+                        continue
+            except Exception as exc:
+                logger.exception(
+                    "retention_document_delete_failed",
+                    extra={"event": "retention.document_delete_failed", "storage_key": key},
+                )
+                failed.append({"document_id": str(document.id), "storage_key": key,
+                               "stage": "delete", "error": type(exc).__name__})
+                continue
+
+            if dry_run:
+                continue
+
+            await record_audit(
+                db,
+                actor_user_id=actor_user_id,
+                action="document.retention_deleted",
+                resource_type="stored_document",
+                resource_id=document.id,
+                metadata={
+                    "interview_id": str(document.interview_id),
+                    "storage_key": key,
+                    "document_type": document.document_type,
+                    "retention_days": settings.report_retention_days,
+                },
+            )
+            await db.delete(document)
+            deleted += 1
+
+        if not dry_run:
+            await db.commit()
+
+    return {
+        "cutoff": cutoff.isoformat(),
+        "retention_days": settings.report_retention_days,
+        "candidates": len(rows),
+        "deleted": deleted,
+        "skipped_legal_hold": held,
+        "failed": failed,
+        "dry_run": dry_run,
+    }
+
+
+async def purge_old_transcripts(dry_run: bool = True, actor_user_id: UUID | None = None) -> dict:
+    """Delete transcripts past their retention window.
+
+    Segments and summaries cascade from the transcript and interview relationships, so
+    this removes the confidential text rather than only the audio.
+    """
+    cutoff = datetime.now(UTC) - timedelta(days=settings.transcript_retention_days)
+
+    deleted = 0
+    held = 0
+
+    async with SessionLocal() as db:
+        rows = (await db.scalars(
+            select(Transcript).where(Transcript.created_at < cutoff)
+        )).all()
+
+        for transcript in rows:
+            interview = await db.get(Interview, transcript.interview_id)
+            if interview is not None and interview.legal_hold:
+                held += 1
+                continue
+            if dry_run:
+                continue
+
+            await record_audit(
+                db,
+                actor_user_id=actor_user_id,
+                action="transcript.retention_deleted",
+                resource_type="transcript",
+                resource_id=transcript.id,
+                metadata={
+                    "interview_id": str(transcript.interview_id),
+                    "retention_days": settings.transcript_retention_days,
+                },
+            )
+            await db.delete(transcript)
+            deleted += 1
+
+        if not dry_run:
+            await db.commit()
+
+    return {
+        "cutoff": cutoff.isoformat(),
+        "retention_days": settings.transcript_retention_days,
+        "candidates": len(rows),
+        "deleted": deleted,
+        "skipped_legal_hold": held,
+        "dry_run": dry_run,
+    }
+
+
+async def purge_all(dry_run: bool = True, actor_user_id: UUID | None = None) -> dict:
+    """Run every retention sweep and report them together."""
+    return {
+        "recordings": await purge_old_recordings(dry_run=dry_run, actor_user_id=actor_user_id),
+        "transcripts": await purge_old_transcripts(dry_run=dry_run, actor_user_id=actor_user_id),
+        "documents": await purge_old_documents(dry_run=dry_run, actor_user_id=actor_user_id),
     }

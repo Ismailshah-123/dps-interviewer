@@ -127,6 +127,11 @@ class Interview(Base):
     status: Mapped[str] = mapped_column(String(40), default=InterviewStatus.DRAFT.value, index=True)
     template_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("interview_template_versions.id", ondelete="SET NULL"), nullable=True)
     branch_id: Mapped[UUID | None] = mapped_column(ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True, index=True)
+    # Spec section 9: a legal hold exempts an interview and everything under it from
+    # retention deletion, whatever the window says. Checked BEFORE any purge, so a
+    # shortened retention policy can never destroy records under dispute.
+    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    legal_hold_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     finalized_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now_utc)

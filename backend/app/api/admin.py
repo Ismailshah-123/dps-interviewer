@@ -21,7 +21,7 @@ from app.models.models import (
 )
 from app.services.audit import record_audit
 from app.services.pdf.archive import create_final_interview_pdf
-from app.services.retention import purge_old_recordings
+from app.services.retention import purge_all, purge_old_recordings
 from app.services.storage.factory import get_storage
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -50,6 +50,16 @@ async def audit(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)
 async def purge_recordings(dry_run: bool = True, admin: User = Depends(require_roles(Role.ADMIN.value))):
     # Attribute the deletion audit events to the administrator who triggered the purge.
     return await purge_old_recordings(dry_run=dry_run, actor_user_id=admin.id)
+
+
+@router.post("/retention/purge")
+async def purge_everything(dry_run: bool = True, admin: User = Depends(require_roles(Role.ADMIN.value))):
+    """Sweep recordings, transcripts and reports together.
+
+    dry_run defaults to True: a destructive sweep should take a deliberate extra argument,
+    not happen because someone clicked the obvious button.
+    """
+    return await purge_all(dry_run=dry_run, actor_user_id=admin.id)
 
 
 @router.post("/jobs/{job_id}/retry")

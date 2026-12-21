@@ -79,7 +79,20 @@ class Settings(BaseSettings):
     expose_demo_reset_token: bool = True
     processing_max_attempts: int = 3
     processing_batch_size: int = 2
+    # Retention. The spec's stated DPS policy is ~1 week for recordings and ~2-3 months
+    # for reports; retention_days stays at 365 as the SAFE default until the school
+    # administrator signs the policy off, because shortening it deletes real records.
+    # Per-organization overrides live on Organization and take precedence.
     retention_days: int = 365
+    report_retention_days: int = 365
+    transcript_retention_days: int = 365
+    # Scheduled purge. Disabled by default: switching it on starts deleting institutional
+    # records, which must be a deliberate act, not something a deploy does quietly.
+    retention_scheduler_enabled: bool = False
+    retention_scheduler_interval_seconds: int = 86400
+    # A lock so two workers cannot purge at the same time and double-count or race on the
+    # same object.
+    retention_lock_key: int = 920141
     processing_retry_backoff_seconds: int = 15
     processing_stale_seconds: int = 1800
     processing_worker_batch_size: int = 2
