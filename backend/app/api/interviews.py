@@ -98,8 +98,8 @@ async def list_interviews(skip: int = Query(0, ge=0), limit: int = Query(50, ge=
                           status: list[str] | None = Query(default=None),
                           candidate_id: UUID | None = None,
                           db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
-    base = _scoped(select(Interview), user)
-    count_base = _scoped(select(func.count(Interview.id)), user)
+    base = _scoped(select(Interview), user, db)
+    count_base = _scoped(select(func.count(Interview.id)), user, db)
     if status:
         allowed = {x.value for x in InterviewStatus}
         if any(s not in allowed for s in status): raise HTTPException(status_code=400, detail="Invalid interview status")
