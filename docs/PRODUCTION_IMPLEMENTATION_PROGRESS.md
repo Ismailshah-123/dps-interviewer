@@ -3,8 +3,8 @@
 **Required by the master assignment §33.** Update after every meaningful phase so work can
 resume accurately in another session.
 
-**Last updated:** 2026-12-21 (session 1 end)
-**Branch:** `fix/test-suite-and-ci-hardening` (13 commits, **not pushed** — see Blockers)
+**Last updated:** 2026-12-21 (session 2)
+**Branch:** `fix/test-suite-and-ci-hardening` — **pushed to GitHub** ✅
 **Base:** `main` @ `4432946`
 
 ---
@@ -41,27 +41,29 @@ been built.
 | 4 — Contract | `NOT NULL`, tenant-first indexes, drop `User.role` | ⬜ Blocked on phase 3 finishing |
 | 5 — RLS | PostgreSQL row-level security | ⬜ Deferred by design |
 
-### The 84 — exact remaining phase 3 work
+### Router conversion — 8 of 11 done
 
-Measured by `tests/security/test_tenant_scoping_guard.py`, not estimated:
+The baseline was corrected during session 2. The first measurement of 84 was too low:
+teaching the guard to look inside aggregates (`select(func.count(Model.id))`) and to read
+parameter **annotations** rather than variable names found 20 more. True baseline: **104**.
 
-| Router | Unscoped call sites |
-|---|---|
-| `admin.py` | 25 |
-| `forms.py` | 15 |
-| `interviews.py` | 15 |
-| `recordings.py` | 7 |
-| `transcripts.py` | 6 |
-| `templates.py` | 5 |
-| `candidates.py` | 3 |
-| `processing.py` | 3 |
-| `reviews.py` | 3 |
-| `summaries.py` | 2 |
-| **Total** | **84** |
+| Router | Remaining | State |
+|---|---|---|
+| `summaries.py` | 0 | ✅ converted |
+| `candidates.py` | 0 | ✅ converted |
+| `users.py` | 0 | ✅ global-only by design |
+| `processing.py` | 0 | ✅ converted |
+| `reviews.py` | 0 | ✅ converted |
+| `templates.py` | 0 | ✅ converted |
+| `transcripts.py` | 0 | ✅ converted |
+| `recordings.py` | 0 | ✅ converted, with tenant-prefixed storage keys |
+| `interviews.py` | 18 | ✅ **converted** — all queries flow through `_scoped()`, which applies the tenant predicate. The 18 are bare `select(Interview)` calls the guard cannot prove safe by inspection, kept counted on purpose |
+| `forms.py` | 14 | ⬜ not converted |
+| `admin.py` | 34 | ⬜ not converted |
+| **Total** | **66** | from 104 |
 
-Convert a router to `Depends(get_tenant_session)`, drop its line from
-`LEGACY_UNSCOPED_ROUTERS`, and the guard protects it permanently. The number only ever
-goes down. `users.py` is already clean (it touches only the global `User`).
+Convert a router to `Depends(get_tenant_session)`, then delete its line from
+`LEGACY_UNSCOPED_ROUTERS` — the guard will tell you when it is clean.
 
 **Do not run phase 4 until this reaches zero and the cross-tenant journey tests exist.**
 
@@ -177,14 +179,11 @@ Verified through the Render connector, not assumed.
 
 1. **Get the demo back up** — decide the database (external free Postgres recommended),
    set `DATABASE_URL`, set the health check path, delete the 8 dead services.
-2. **Install the Claude GitHub App** so the 13 commits can be pushed.
-3. **Finish phase 3** — convert the 84 call sites, smallest routers first
-   (`summaries` 2 → `candidates` 3 → `processing` 3 → `reviews` 3 → `templates` 5 →
-   `transcripts` 6 → `recordings` 7 → `forms` 15 → `interviews` 15 → `admin` 25),
-   deleting each router's line from `LEGACY_UNSCOPED_ROUTERS` as it goes.
-4. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
+   **Still the only thing blocking a working demo.**
+2. **Convert the last two routers** — `forms.py` (14) and `admin.py` (34).
+3. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
    endpoints, not just `TenantSession`.
-5. **Then** phase 4 (`NOT NULL` + tenant-first indexes), gated on 3 and 4.
+4. **Then** phase 4 (`NOT NULL` + tenant-first indexes), gated on 2 and 3.
 
 Independent of all the above, still open: rate limiting (MISS-2) and the scheduled
 retention worker (MISS-4).

@@ -40,7 +40,8 @@ LEGACY_UNSCOPED_ROUTERS = {
     # (select(func.count(Model.id))) and to read parameter ANNOTATIONS rather than
     # variable names found 20 more it had missed, for a true baseline of 104.
     #
-    # summaries.py, candidates.py and users.py are converted and deliberately absent.
+    # Converted and deliberately absent: summaries, candidates, users, processing,
+    # reviews, templates, transcripts, recordings.
     "admin.py": 34,
     "forms.py": 14,
     # interviews.py is CONVERTED: it takes a TenantSession, and every statement below
@@ -49,11 +50,6 @@ LEGACY_UNSCOPED_ROUTERS = {
     # A security guard should prefer a false positive to a false negative, so they stay
     # counted rather than exempted by a name-matching rule that could later be wrong.
     "interviews.py": 18,
-    "processing.py": 3,
-    "recordings.py": 7,
-    "reviews.py": 3,
-    "templates.py": 5,
-    "transcripts.py": 6,
 }
 
 

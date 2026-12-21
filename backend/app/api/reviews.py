@@ -1,11 +1,9 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
-from app.db.session import get_db
+from app.api.deps import get_current_user, get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
 from app.models.models import Interview, InterviewReview, InterviewStatus, User
 from app.schemas.common import ReviewCreate, ReviewOut
 from app.services.audit import record_audit
@@ -23,10 +21,11 @@ REVIEWABLE = {
 }
 
 @router.get("/{interview_id}", response_model=list[ReviewOut])
-async def review_history(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def review_history(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     assert_interview_access(await db.get(Interview, interview_id), user)
     rows = (await db.execute(
-        select(InterviewReview, User.full_name)
+        db.select(InterviewReview)
+        .add_columns(User.full_name)
         .join(User, User.id == InterviewReview.reviewer_id)
         .where(InterviewReview.interview_id == interview_id)
         .order_by(InterviewReview.created_at.asc())
@@ -52,7 +51,7 @@ async def review_history(interview_id: UUID, db: AsyncSession = Depends(get_db),
 async def review(
     interview_id: UUID,
     body: ReviewCreate,
-    db: AsyncSession = Depends(get_db),
+    db: TenantSession = Depends(get_tenant_session),
     user: User = Depends(require_roles(*REVIEW_ROLES)),
 ):
     interview = await db.get(Interview, interview_id)

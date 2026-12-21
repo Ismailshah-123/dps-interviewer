@@ -2,11 +2,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
-from app.db.session import get_db
+from app.api.deps import get_current_user, get_tenant_session
+from app.db.tenant_session import TenantSession
 from app.models.models import Interview, Transcript, TranscriptSegment, User
 from app.schemas.common import TranscriptOut, TranscriptSegmentOut
 from app.services.audit import record_audit
@@ -18,16 +16,16 @@ class SegmentEdit(BaseModel):
     speaker_label: str | None = None
 
 @router.get("/{interview_id}", response_model=TranscriptOut)
-async def get_transcript(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def get_transcript(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     interview = await db.get(Interview, interview_id)
     assert_interview_access(interview, user)
-    transcript = await db.scalar(select(Transcript).where(Transcript.interview_id == interview_id))
+    transcript = await db.scalar(db.select(Transcript).where(Transcript.interview_id == interview_id))
     if not transcript: raise HTTPException(status_code=404, detail="Transcript not ready")
-    segments = (await db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript.id).order_by(TranscriptSegment.sequence))).all()
+    segments = (await db.scalars(db.select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript.id).order_by(TranscriptSegment.sequence))).all()
     return TranscriptOut.model_validate({**transcript.__dict__, "segments":[TranscriptSegmentOut.model_validate(s) for s in segments]})
 
 @router.patch("/segments/{segment_id}", response_model=TranscriptSegmentOut)
-async def edit_segment(segment_id: UUID, body: SegmentEdit, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def edit_segment(segment_id: UUID, body: SegmentEdit, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     segment = await db.get(TranscriptSegment, segment_id)
     if not segment: raise HTTPException(status_code=404, detail="Segment not found")
     transcript = await db.get(Transcript, segment.transcript_id); interview = await db.get(Interview, transcript.interview_id)

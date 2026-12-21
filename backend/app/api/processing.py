@@ -1,11 +1,9 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
-from app.db.session import get_db
+from app.api.deps import get_current_user, get_tenant_session, require_roles
+from app.db.tenant_session import TenantSession
 from app.models.models import Interview, ProcessingJob, Role, User
 from app.services.authorization import assert_interview_access
 from app.workers.processor import run_pending_jobs_once
@@ -13,10 +11,10 @@ from app.workers.processor import run_pending_jobs_once
 router = APIRouter(prefix="/processing", tags=["processing"])
 
 @router.get("/{interview_id}")
-async def status(interview_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def status(interview_id: UUID, db: TenantSession = Depends(get_tenant_session), user: User = Depends(get_current_user)):
     interview = await db.get(Interview, interview_id)
     assert_interview_access(interview, user)
-    jobs = (await db.scalars(select(ProcessingJob).where(ProcessingJob.interview_id == interview_id).order_by(ProcessingJob.created_at.desc()))).all()
+    jobs = (await db.scalars(db.select(ProcessingJob).where(ProcessingJob.interview_id == interview_id).order_by(ProcessingJob.created_at.desc()))).all()
     return {"interview_status": interview.status, "jobs":[{"id":str(j.id),"type":j.job_type,"status":j.status,"attempts":j.attempts,"error":j.error_message} for j in jobs]}
 
 @router.post("/run-once")
@@ -25,7 +23,7 @@ async def run_once(_: User = Depends(require_roles(Role.ADMIN.value))):
 
 
 @router.post("/jobs/{job_id}/cancel")
-async def cancel_job(job_id: UUID, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value))):
+async def cancel_job(job_id: UUID, db: TenantSession = Depends(get_tenant_session), admin: User = Depends(require_roles(Role.ADMIN.value))):
     job = await db.get(ProcessingJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
