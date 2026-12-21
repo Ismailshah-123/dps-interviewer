@@ -9,6 +9,7 @@ from app.core.security import decode_token
 from app.db.session import get_db
 from app.db.tenant_session import TenantContext, TenantSession, resolve_tenant_context
 from app.models.models import User
+from app.services.permissions import Permission, missing_permissions
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -86,3 +87,28 @@ async def get_tenant_session(
 ) -> TenantSession:
     """The tenant-scoped session routers should depend on."""
     return TenantSession(db, context)
+
+
+def require_permission(*required: Permission):
+    """Guard an endpoint by PERMISSION rather than by role name.
+
+    Authority comes from the caller's Membership in the organization they are acting in,
+    not from the deprecated global User.role, so a role change takes effect per
+    organization and immediately.
+
+    All listed permissions are required, not any of them: an endpoint that needs two
+    capabilities should not be reachable by half of them.
+    """
+
+    async def checker(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
+        missing = missing_permissions(context.role, set(required))
+        if missing:
+            # The message names the capability, never the role, so the response does not
+            # disclose how the organization's roles are arranged.
+            raise HTTPException(
+                status_code=403,
+                detail=f"This action requires: {', '.join(sorted(p.value for p in missing))}",
+            )
+        return context
+
+    return checker
