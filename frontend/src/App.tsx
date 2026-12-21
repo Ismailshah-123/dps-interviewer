@@ -19,6 +19,7 @@ const CandidatesPage = lazy(() => import('@/features/candidates/CandidatesPage')
 const CandidateDetailPage = lazy(() => import('@/features/candidates/CandidateDetailPage').then(m => ({ default: m.CandidateDetailPage })))
 const InterviewListPage = lazy(() => import('@/features/interviews/InterviewListPage').then(m => ({ default: m.InterviewListPage })))
 const InterviewWorkspace = lazy(() => import('@/features/interviews/InterviewWorkspace').then(m => ({ default: m.InterviewWorkspace })))
+const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage').then(m => ({ default: m.NotificationsPage })))
 const SchoolSettingsPage = lazy(() => import('@/features/organization/SchoolSettingsPage').then(m => ({ default: m.SchoolSettingsPage })))
 const UsersPage = lazy(() => import('@/features/admin/UsersPage').then(m => ({ default: m.UsersPage })))
 const StoragePage = lazy(() => import('@/features/admin/StoragePage').then(m => ({ default: m.StoragePage })))
@@ -102,6 +103,8 @@ export const routes = [
                   </RequireRole>
                 ),
               },
+              // Every signed-in role has an inbox; the server scopes it to the caller.
+              { path: '/notifications', element: <NotificationsPage /> },
               { path: '/school/settings', element: <RequireRole roles={['administrator']}><SchoolSettingsPage /></RequireRole> },
               { path: '/admin/users', element: <RequireRole roles={['administrator']}><UsersPage /></RequireRole> },
               { path: '/admin/storage', element: <RequireRole roles={['administrator']}><StoragePage /></RequireRole> },

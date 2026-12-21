@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
-import { Building2, ClipboardCheck, FileClock, GraduationCap, HardDrive, LayoutDashboard, LogOut, Menu, Mic, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react'
+import { Bell, Building2, ClipboardCheck, FileClock, GraduationCap, HardDrive, LayoutDashboard, LogOut, Menu, Mic, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -23,6 +23,7 @@ export const NAV: NavItem[] = [
   { to: '/candidates', label: 'Candidates', icon: GraduationCap, roles: ['administrator', 'interviewer', 'reviewer', 'principal'] },
   { to: '/interviews', label: 'Interviews', icon: Mic, roles: ['administrator', 'interviewer'] },
   { to: '/reviews', label: 'Review queue', icon: ClipboardCheck, roles: ['administrator', 'reviewer', 'principal'] },
+  { to: '/notifications', label: 'Notifications', icon: Bell, roles: ['administrator', 'interviewer', 'reviewer', 'principal'] },
   { to: '/school/settings', label: 'School settings', icon: Building2, roles: ['administrator'] },
   { to: '/admin/users', label: 'Staff accounts', icon: Users, roles: ['administrator'] },
   { to: '/admin/storage', label: 'Storage library', icon: HardDrive, roles: ['administrator'] },
@@ -35,6 +36,17 @@ export const NAV: NavItem[] = [
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { user, signOut } = useAuth()
   const items = NAV.filter((item) => user && item.roles.includes(user.role))
+  // Polled rather than pushed: there is no websocket, and a stale badge is a far smaller
+  // problem than a missing one. The failure case is deliberately silent -- a badge that
+  // cannot load must not produce an error beside every page.
+  const { data: unreadData } = useQuery({
+    queryKey: ['notifications', 'unread'],
+    queryFn: () => api.unreadNotificationCount(),
+    refetchInterval: 60_000,
+    enabled: Boolean(user),
+    retry: false,
+  })
+  const unread = unreadData?.unread ?? 0
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <Link to="/dashboard" className="flex items-center gap-3 px-5 py-5" onClick={onNavigate}>
@@ -58,7 +70,17 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             }
           >
             <Icon className="size-4" aria-hidden />
-            {label}
+            <span className="flex-1">{label}</span>
+            {to === '/notifications' && unread > 0 && (
+              <span
+                className="rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground"
+                // The count is announced as part of the link so a screen reader reaches
+                // it; a bare number beside the label would read as stray digits.
+                aria-label={`${unread} unread notifications`}
+              >
+                {unread > 99 ? '99+' : unread}
+              </span>
+            )}
           </NavLink>
         ))}
       </nav>

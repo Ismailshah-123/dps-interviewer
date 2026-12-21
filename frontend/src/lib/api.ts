@@ -1,5 +1,8 @@
 
 import type {
+  NotificationEvent,
+  NotificationPreference,
+  NotificationPage,
   AdminJob,
   CreatedInvitation,
   Invitation,
@@ -327,5 +330,34 @@ export const api = {
 
   revokeInvitation: (id: string) =>
     request<{ id: string; status: string }>(`/organizations/me/invitations/${id}/revoke`, { method: 'POST' }),
+
+  // --- Notifications ---
+  // Every endpoint acts on the caller's own inbox. There is deliberately no user id
+  // parameter anywhere here: the server scopes by the authenticated user, and an id in
+  // the client would invite a caller to try someone else's.
+
+  notifications: (params?: { unread_only?: boolean; skip?: number; limit?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.unread_only) q.set('unread_only', 'true')
+    if (params?.skip != null) q.set('skip', String(params.skip))
+    if (params?.limit != null) q.set('limit', String(params.limit))
+    const suffix = q.toString() ? `?${q}` : ''
+    return request<NotificationPage>(`/notifications${suffix}`)
+  },
+
+  unreadNotificationCount: () => request<{ unread: number }>('/notifications/unread-count'),
+
+  /** An empty id list marks every unread notification of the caller's as read. */
+  markNotificationsRead: (ids: string[] = []) =>
+    request<{ marked: number; unread: number }>('/notifications/read', { method: 'POST', body: { ids } }),
+
+  notificationPreferences: () =>
+    request<{ items: NotificationPreference[] }>('/notifications/preferences'),
+
+  updateNotificationPreference: (body: { event: NotificationEvent; channel?: string; enabled: boolean }) =>
+    request<{ event: string; channel: string; enabled: boolean }>('/notifications/preferences', {
+      method: 'PUT',
+      body: { channel: 'in_app', ...body },
+    }),
 
 }

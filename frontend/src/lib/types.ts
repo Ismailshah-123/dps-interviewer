@@ -391,3 +391,47 @@ export interface CreatedInvitation {
   expires_at: string
   token: string
 }
+
+// --- Notifications (spec section 14) ---
+
+export type NotificationEvent =
+  | 'user.invitation'
+  | 'interview.assigned'
+  | 'interview.scheduled'
+  | 'interview.rescheduled'
+  | 'interview.completed'
+  | 'transcription.completed'
+  | 'ai.processing_failed'
+  | 'review.requested'
+  | 'review.correction_requested'
+  | 'review.approved'
+  | 'review.rejected'
+  | 'report.ready'
+  | 'account.security'
+
+export interface AppNotification {
+  id: string
+  event: NotificationEvent
+  title: string
+  /** A short line. Never transcript, summary or assessment text -- see spec section 14. */
+  body: string
+  resource_type: string | null
+  resource_id: string | null
+  status: string
+  read_at: string | null
+  created_at: string
+}
+
+export interface NotificationPage {
+  items: AppNotification[]
+  meta: { total: number; skip: number; limit: number; has_more: boolean }
+  unread: number
+}
+
+export interface NotificationPreference {
+  event: NotificationEvent
+  channel: string
+  enabled: boolean
+  /** Account security cannot be switched off; render the control as locked. */
+  locked: boolean
+}
