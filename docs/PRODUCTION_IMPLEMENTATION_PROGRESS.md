@@ -3,8 +3,8 @@
 **Required by the master assignment §33.** Update after every meaningful phase so work can
 resume accurately in another session.
 
-**Last updated:** 2026-12-21 (session 2)
-**Branch:** `fix/test-suite-and-ci-hardening` — **pushed to GitHub** ✅
+**Last updated:** 2026-12-21 (session 3)
+**Branch:** `fix/test-suite-and-ci-hardening` — **28 commits, pushed** ✅
 **Base:** `main` @ `4432946`
 
 ---
@@ -18,14 +18,14 @@ been built.
 | Phase | Scope | Status |
 |---|---|---|
 | **0 — Audit** | Repository and architecture audit | ✅ **Complete** |
-| 1 — Core backend hardening | DB, migrations, auth, authz, tenant foundations, config | 🟨 Tenant foundations done; migrations now testable |
-| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | 🟨 Schema, enforcement and all routers done; RBAC still role-name based |
+| 1 — Core backend hardening | DB, migrations, auth, authz, tenant foundations, config | ✅ Done. Migrations now verified against real PostgreSQL in CI |
+| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | ✅ Schema, enforcement, all routers, 6-role permission registry, onboarding and invitations |
 | 3 — Interview workflow | Lifecycle, scheduling, assignment, templates | ⬜ Not started (pre-existing code untouched) |
 | 4 — Recording, storage, workers | Reliability, retention, retry | 🟨 One retention bug fixed; rest not started |
 | 5 — AI processing | Transcription, Urdu eval, summaries, failure recovery | 🟨 Model tier fixed; Urdu evaluation **blocked** |
 | 6 — Review & PDF | Approval cycle, audit history, PDF | ⬜ Not started (verified no PDF truncation only) |
-| 7 — Frontend & UX | Dashboards, responsive, accessibility | ⬜ Not started |
-| 8 — Security & privacy | IDOR, isolation, scanning, retention, deletion | 🟨 Scanning added; isolation **not done** |
+| 7 — Frontend & UX | Dashboards, responsive, accessibility | 🟨 School Settings built, bundle split, school-admin dashboard panel. Calendar, Reports, Notifications and Billing still missing; accessibility unaudited |
+| 8 — Security & privacy | IDOR, isolation, scanning, retention, deletion | ✅ Isolation, rate limiting, append-only audit, retention with legal hold |
 | 9 — Performance | Load testing, optimisation, backup verification | ⬜ Not started |
 | 10 — Release readiness | CI, Render verification, smoke tests, rollback | 🟨 CI done; Render **blocked** |
 
@@ -37,8 +37,8 @@ been built.
 |---|---|---|
 | 1 — Expand | 6 tenancy tables, nullable `tenant_id` on 15 tables, `branch_id` on interviews | ✅ Done, migration `c1d2e3f40001`, reversible round trip verified |
 | 2 — Backfill | One default org/school/branch, all rows attributed, Membership per user from legacy role | ✅ Done, migration `c1d2e3f40002`, 9 tests |
-| 3 — Enforce | `TenantSession`, tenant resolution, static CI guard | ✅ **All 11 routers converted.** Cross-tenant HTTP journey tests still to write |
-| 4 — Contract | `NOT NULL`, tenant-first indexes, drop `User.role` | ⬜ Blocked on phase 3 finishing |
+| 3 — Enforce | `TenantSession`, tenant resolution, static CI guard | ✅ **Complete.** All 11 routers converted; 18 cross-tenant journey tests pass through the real API |
+| 4 — Contract | `NOT NULL`, tenant-first indexes, drop `User.role` | ⬜ **Unblocked** — the acceptance gate passes. Not yet run; it is the one irreversible step |
 | 5 — RLS | PostgreSQL row-level security | ⬜ Deferred by design |
 
 ### Router conversion — **11 of 11 done** ✅
@@ -180,6 +180,32 @@ Verified through the Render connector, not assumed.
 
 ---
 
+## Session 3 additions
+
+| Item | Status |
+|---|---|
+| Cross-tenant journey tests (18, through the real API) | ✅ Acceptance gate passed |
+| Rate limiting wired (`slowapi` had been inert) | ✅ 8 tests |
+| Scheduled retention + legal hold + transcripts and PDFs | ✅ 17 tests |
+| Central permission registry, 6 roles, 31 permissions | ✅ 22 tests |
+| School onboarding, branches, staff invitations | ✅ 18 tests |
+| `audit_events` append-only (DB triggers + ORM guard) | ✅ 8 tests |
+| All 14 §28 documents (2 generated from code) | ✅ |
+| `render.yaml` | ✅ |
+| PostgreSQL + Playwright in CI | ✅ Playwright unverified until its first run |
+| Frontend bundle split | ✅ 242 → 213 kB gz first load; framework now cacheable |
+| School Settings screen | ✅ 11 tests |
+| School-administrator dashboard panel | ✅ |
+
+### Defects found by work that had never run before
+
+| Found by | Defect |
+|---|---|
+| Running migrations on real PostgreSQL | **A migration that would have broken the production deploy.** asyncpg prepares statements, so the combined `CREATE FUNCTION` + `CREATE TRIGGER` block was rejected. SQLite had accepted it |
+| Running `tests/postgres/` for the first time | Module-scoped engine bound to one event loop; insert ordering violating a foreign key; missing `password_hash` |
+| Converting routers to `TenantSession` | Fresh installs had no organization, so the seeded admin held no membership; staff created via API got no membership; the worker wrote every row with `tenant_id` NULL |
+| Writing rate-limit tests | The decorator sat above `@router.post`, so nothing was limited — silently |
+
 ## Next session: start here
 
 1. **Get the demo back up** — decide the database (external free Postgres recommended),
@@ -190,8 +216,12 @@ Verified through the Render connector, not assumed.
    acceptance gate for phase 4.
 3. **Then** phase 4 (`NOT NULL` + tenant-first indexes, drop the deprecated `User.role`),
    gated on 2.
-4. Remaining independent items: rate limiting (MISS-2), scheduled retention worker
-   (MISS-4), audit logs append-only (SEC-3), permission registry (PART-1).
+4. Remaining frontend areas: Interview Calendar, Reports, Notifications, Billing, and a
+   super-admin dashboard (needs a platform-stats endpoint that does not exist yet).
+5. Remaining backend: notification system (§14, none of the 13 events exist), the 52 mypy
+   errors (two are real bugs in `admin.py`), alert rules for §22.
+6. Cannot be finished without you: load testing (needs a running system), Urdu
+   transcription evaluation (needs authorised recordings), production verification.
 
 Independent of all the above, still open: rate limiting (MISS-2) and the scheduled
 retention worker (MISS-4).
