@@ -3,8 +3,8 @@
 **Required by the master assignment §33.** Update after every meaningful phase so work can
 resume accurately in another session.
 
-**Last updated:** 2026-12-21
-**Branch:** `fix/test-suite-and-ci-hardening` (8 commits, **not pushed** — see Blockers)
+**Last updated:** 2026-12-21 (session 1 end)
+**Branch:** `fix/test-suite-and-ci-hardening` (13 commits, **not pushed** — see Blockers)
 **Base:** `main` @ `4432946`
 
 ---
@@ -18,8 +18,8 @@ been built.
 | Phase | Scope | Status |
 |---|---|---|
 | **0 — Audit** | Repository and architecture audit | ✅ **Complete** |
-| 1 — Core backend hardening | DB, migrations, auth, authz, tenant foundations, config | ⬜ Not started (audited only) |
-| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | 🟨 **Design only, zero code** |
+| 1 — Core backend hardening | DB, migrations, auth, authz, tenant foundations, config | 🟨 Tenant foundations done; migrations now testable |
+| 2 — Multi-tenancy & RBAC | Organizations, schools, branches, isolation, RBAC | 🟨 **Schema + enforcement mechanism built; routers NOT converted** |
 | 3 — Interview workflow | Lifecycle, scheduling, assignment, templates | ⬜ Not started (pre-existing code untouched) |
 | 4 — Recording, storage, workers | Reliability, retention, retry | 🟨 One retention bug fixed; rest not started |
 | 5 — AI processing | Transcription, Urdu eval, summaries, failure recovery | 🟨 Model tier fixed; Urdu evaluation **blocked** |
@@ -30,6 +30,40 @@ been built.
 | 10 — Release readiness | CI, Render verification, smoke tests, rollback | 🟨 CI done; Render **blocked** |
 
 ---
+
+## Multi-tenancy: where it actually stands
+
+| Phase | What | Status |
+|---|---|---|
+| 1 — Expand | 6 tenancy tables, nullable `tenant_id` on 15 tables, `branch_id` on interviews | ✅ Done, migration `c1d2e3f40001`, reversible round trip verified |
+| 2 — Backfill | One default org/school/branch, all rows attributed, Membership per user from legacy role | ✅ Done, migration `c1d2e3f40002`, 9 tests |
+| 3 — Enforce | `TenantSession`, tenant resolution, static CI guard | 🟨 **Mechanism built and proven. 84 router call sites still unconverted.** |
+| 4 — Contract | `NOT NULL`, tenant-first indexes, drop `User.role` | ⬜ Blocked on phase 3 finishing |
+| 5 — RLS | PostgreSQL row-level security | ⬜ Deferred by design |
+
+### The 84 — exact remaining phase 3 work
+
+Measured by `tests/security/test_tenant_scoping_guard.py`, not estimated:
+
+| Router | Unscoped call sites |
+|---|---|
+| `admin.py` | 25 |
+| `forms.py` | 15 |
+| `interviews.py` | 15 |
+| `recordings.py` | 7 |
+| `transcripts.py` | 6 |
+| `templates.py` | 5 |
+| `candidates.py` | 3 |
+| `processing.py` | 3 |
+| `reviews.py` | 3 |
+| `summaries.py` | 2 |
+| **Total** | **84** |
+
+Convert a router to `Depends(get_tenant_session)`, drop its line from
+`LEGACY_UNSCOPED_ROUTERS`, and the guard protects it permanently. The number only ever
+goes down. `users.py` is already clean (it touches only the global `User`).
+
+**Do not run phase 4 until this reaches zero and the cross-tenant journey tests exist.**
 
 ## Section-by-section against the assignment
 
@@ -112,21 +146,45 @@ duplicate submissions prevented ✅, **backups restorable ❌ (never tested)**, 
 
 | # | Blocker | Needed from you |
 |---|---|---|
-| B-1 | **Cannot push to GitHub** | Connect GitHub in claude.ai → Settings → Connectors |
-| B-2 | Render dashboard | Deployed commit, whether a worker service runs, env configuration |
+| B-1 | **Cannot push to GitHub** | Account is linked, but the Claude GitHub App is NOT installed on this repo, so pushes are refused. Install at https://github.com/apps/claude/installations/select_target and grant access to `dps-interviewer` |
+| B-2 | **PRODUCTION IS DOWN** | Free Render Postgres expired and was deleted. `DATABASE_URL` points at a dead host; backend crash-loops with `socket.gaierror: Name or service not known`. Needs a new database — see below |
 | B-3 | Retention policy sign-off | Spec says ~1 week recordings / ~2–3 months reports; code default is 365 days |
 | B-4 | Urdu transcription evaluation | §10 forbids claiming reliable Urdu/mixed-language quality without representative audio. Needs authorised real recordings |
 | B-5 | R2 bucket access | To audit for objects orphaned by the old purge bug |
 
-**Resolved:** live data is test data (clean start possible, removes migration phases 2 and 4);
-Groq models confirmed as the production-tier pair.
+**Resolved:** live data is test data; Groq models confirmed and all three config sources
+aligned on the production tier; the background worker runs inline in the web service
+(`INLINE_WORKER_ENABLED`) because a dedicated worker costs money — correct for free tier.
+
+## Render findings (2026-12-21)
+
+Verified through the Render connector, not assumed.
+
+| Finding | Detail |
+|---|---|
+| **Backend down** | `dps-interviewer-6` crash-looping since at least 17 Dec. `socket.gaierror: [Errno -2] Name or service not known` in `asyncpg` — the database host no longer resolves |
+| **Database gone** | Only Postgres in the workspace is `agrios-db` (a different project), expiring **25 Dec**. Render free Postgres expires after 30 days and is then deleted |
+| **One free DB slot** | Occupied by `agrios-db`, so a DPS free database cannot be created until that slot frees. Recommended fix: an external free Postgres (Neon/Supabase) with no 30-day expiry |
+| **No worker service** | By design — `INLINE_WORKER_ENABLED` runs it in the web service. Free instances sleep when idle, so processing pauses but never loses jobs (they are durable in Postgres) |
+| **No health check path** | `healthCheckPath` is empty. Set it to `/api/v1/health/ready` |
+| **Wrong env var name** | `R2_ENDPOINT` is set, but the code reads `R2_ENDPOINT_URL`. Harmless only because the code falls back to the correct account-ID endpoint. Delete the stray variable |
+| **8 dead services** | `dps-interviewer` through `-5` still exist, consuming shared free instance hours |
+| **Storage** | Keep Cloudflare R2. Its free tier (10 GB, 1M writes, 10M reads, zero egress) covers a demo, and Render's free filesystem is ephemeral — local storage would silently lose recordings on every restart |
 
 ---
 
-## Next task
+## Next session: start here
 
-Awaiting owner decision between:
-1. **Multi-tenancy phase 1** — additive migration, new tables and nullable columns, fully
-   reversible, no enforcement yet.
-2. **Quick wins** — rate limiting (MISS-2) and the scheduled retention worker (MISS-4): two
-   contained High findings, independent of tenancy.
+1. **Get the demo back up** — decide the database (external free Postgres recommended),
+   set `DATABASE_URL`, set the health check path, delete the 8 dead services.
+2. **Install the Claude GitHub App** so the 13 commits can be pushed.
+3. **Finish phase 3** — convert the 84 call sites, smallest routers first
+   (`summaries` 2 → `candidates` 3 → `processing` 3 → `reviews` 3 → `templates` 5 →
+   `transcripts` 6 → `recordings` 7 → `forms` 15 → `interviews` 15 → `admin` 25),
+   deleting each router's line from `LEGACY_UNSCOPED_ROUTERS` as it goes.
+4. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
+   endpoints, not just `TenantSession`.
+5. **Then** phase 4 (`NOT NULL` + tenant-first indexes), gated on 3 and 4.
+
+Independent of all the above, still open: rate limiting (MISS-2) and the scheduled
+retention worker (MISS-4).
