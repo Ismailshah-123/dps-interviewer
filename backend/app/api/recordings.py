@@ -75,7 +75,7 @@ async def upload_recording(interview_id: UUID, file: UploadFile = File(...), db:
     transition(interview, InterviewStatus.UPLOADED.value)
     existing_job = await db.scalar(select(ProcessingJob).where(ProcessingJob.idempotency_key == idempotency_key))
     if existing_job is None:
-        job = ProcessingJob(interview_id=interview.id, job_type="transcription", status="queued", max_attempts=settings.processing_max_attempts, idempotency_key=idempotency_key, next_attempt_at=None)
+        job = ProcessingJob(interview_id=interview.id, tenant_id=interview.tenant_id, job_type="transcription", status="queued", max_attempts=settings.processing_max_attempts, idempotency_key=idempotency_key, next_attempt_at=None)
         db.add(job)
     elif existing_job.status in {"failed", "cancelled"}:
         existing_job.status = "queued"

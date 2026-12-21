@@ -42,6 +42,7 @@ from app.services.templates.default import (
     DEFAULT_TEMPLATE_NAME,
     DEFAULT_TEMPLATE_VERSION,
 )
+from app.services.tenancy import ensure_default_organization, ensure_membership
 from app.services.workflow import InvalidTransition
 
 configure_logging()
@@ -52,6 +53,11 @@ async def seed_defaults():
         if not admin:
             admin = User(email=settings.default_admin_email.lower(), full_name="DPS Administrator", password_hash=hash_password(settings.default_admin_password), role=Role.ADMIN.value)
             db.add(admin)
+        await db.flush()
+        # Without an organization and a membership, the seeded administrator cannot use
+        # any tenant-scoped endpoint on a fresh install.
+        organization = await ensure_default_organization(db)
+        await ensure_membership(db, admin, organization)
         template = await db.scalar(select(InterviewTemplate).where(InterviewTemplate.name == DEFAULT_TEMPLATE_NAME))
         if not template:
             template = InterviewTemplate(name=DEFAULT_TEMPLATE_NAME, description=DEFAULT_TEMPLATE_DESCRIPTION, active=True)

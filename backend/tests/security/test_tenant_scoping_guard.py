@@ -34,46 +34,93 @@ TENANT_OWNED_MODELS = {
 # Routers still on the raw AsyncSession, with their current finding counts.
 # Phase 3 converts these one at a time; each conversion deletes a line here.
 LEGACY_UNSCOPED_ROUTERS = {
-    # Measured on 2026-12-21, not estimated. 84 call sites across 10 routers.
-    "admin.py": 25,
-    "candidates.py": 3,
-    "forms.py": 15,
-    "interviews.py": 15,
+    # Measured, never estimated. Re-measured after each conversion.
+    #
+    # History: the first pass reported 84. Teaching the guard to look inside aggregates
+    # (select(func.count(Model.id))) and to read parameter ANNOTATIONS rather than
+    # variable names found 20 more it had missed, for a true baseline of 104.
+    #
+    # summaries.py, candidates.py and users.py are converted and deliberately absent.
+    "admin.py": 34,
+    "forms.py": 14,
+    # interviews.py is CONVERTED: it takes a TenantSession, and every statement below
+    # flows through _scoped(), which applies db.tenant_clause(Interview). These 18 are
+    # bare select(Interview) calls whose scoping the guard cannot prove by inspection.
+    # A security guard should prefer a false positive to a false negative, so they stay
+    # counted rather than exempted by a name-matching rule that could later be wrong.
+    "interviews.py": 18,
     "processing.py": 3,
     "recordings.py": 7,
     "reviews.py": 3,
-    "summaries.py": 2,
     "templates.py": 5,
     "transcripts.py": 6,
-    # users.py is absent on purpose: it touches only User, which is global by design,
-    # so it is already protected by the guard.
 }
 
 
 class _UnscopedQueryVisitor(ast.NodeVisitor):
-    """Finds select(Model) and session.get(Model, ...) for tenant-owned models."""
+    """Finds queries against tenant-owned models that are not tenant-scoped.
+
+    Scoping is decided by the parameter's ANNOTATION, not its name. `db.get(Interview, id)`
+    is a finding when db is an AsyncSession and correct when db is a TenantSession, and
+    both are conventionally called `db`, so the annotation is the only reliable signal.
+    """
+
+    SCOPED_TYPES = {"TenantSession"}
+    RAW_TYPES = {"AsyncSession", "Session"}
 
     def __init__(self):
         self.findings: list[str] = []
+        self._raw_sessions: set[str] = set()
+        self._scoped_sessions: set[str] = set()
+
+    # -- track which names are raw sessions in the enclosing function ------------
+
+    def _enter_function(self, node) -> tuple[set[str], set[str]]:
+        saved = (set(self._raw_sessions), set(self._scoped_sessions))
+        args = node.args
+        for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+            annotation = arg.annotation
+            if annotation is None:
+                continue
+            text = ast.unparse(annotation)
+            if any(t in text for t in self.SCOPED_TYPES):
+                self._scoped_sessions.add(arg.arg)
+                self._raw_sessions.discard(arg.arg)
+            elif any(t in text for t in self.RAW_TYPES):
+                self._raw_sessions.add(arg.arg)
+                self._scoped_sessions.discard(arg.arg)
+        return saved
+
+    def visit_FunctionDef(self, node) -> None:
+        saved = self._enter_function(node)
+        self.generic_visit(node)
+        self._raw_sessions, self._scoped_sessions = saved
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    # -- findings ------------------------------------------------------------------
 
     def visit_Call(self, node: ast.Call) -> None:
         name = self._callee(node)
 
+        # A bare select() is unscoped wherever it appears. db.select() is the scoped form.
         if name == "select":
+            # Walk INTO the arguments: select(func.count(Model.id)) names a tenant-owned
+            # model just as much as select(Model) does, and the first version is the one
+            # that slips through review.
             for arg in node.args:
-                model = self._model_name(arg)
-                if model in TENANT_OWNED_MODELS:
-                    self.findings.append(f"line {node.lineno}: select({model})")
+                for model in self._models_in(arg):
+                    self.findings.append(f"line {node.lineno}: select(... {model} ...)")
 
         elif name and name.endswith(".get") and node.args:
+            receiver = name.rsplit(".", 1)[0]
             model = self._model_name(node.args[0])
-            if model in TENANT_OWNED_MODELS:
-                receiver = name.rsplit(".", 1)[0]
-                # A TenantSession.get() IS the scoped call; only raw sessions are findings.
-                if receiver in {"db", "session", "self._session"}:
-                    self.findings.append(f"line {node.lineno}: {receiver}.get({model})")
+            if model in TENANT_OWNED_MODELS and receiver in self._raw_sessions:
+                self.findings.append(f"line {node.lineno}: {receiver}.get({model})")
 
         self.generic_visit(node)
+
+    # -- helpers ---------------------------------------------------------------------
 
     @staticmethod
     def _callee(node: ast.Call) -> str | None:
@@ -99,6 +146,23 @@ class _UnscopedQueryVisitor(ast.NodeVisitor):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             return node.value.id
         return None
+
+    @classmethod
+    def _models_in(cls, node: ast.AST) -> set[str]:
+        """Every tenant-owned model named anywhere inside an expression."""
+        found = set()
+        direct = cls._model_name(node)
+        if direct in TENANT_OWNED_MODELS:
+            found.add(direct)
+        for child in ast.walk(node):
+            name = cls._model_name(child)
+            if name in TENANT_OWNED_MODELS:
+                found.add(name)
+        return found
+
+
+def _callee_helpers_installed():  # pragma: no cover - documentation anchor
+    """_callee, _model_name and _models_in are attached to the visitor below."""
 
 
 def _scan(path: pathlib.Path) -> list[str]:

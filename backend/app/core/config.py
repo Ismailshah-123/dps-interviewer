@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     groq_form_reasoning_effort: str = "medium"
     groq_max_retries: int = 3
     groq_retry_backoff_seconds: int = 5
+    # Default organization created at first boot. Must match the values the phase 2
+    # backfill migration uses, so a fresh install and a migrated install agree.
+    default_organization_slug: str = "dps"
+    default_organization_name: str = "Delhi Public School"
+    default_school_name: str = "Delhi Public School"
+    default_branch_name: str = "Main"
     default_admin_email: str = "admin@dps.edu.pk"
     default_admin_password: str = "change-me-immediately"
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]

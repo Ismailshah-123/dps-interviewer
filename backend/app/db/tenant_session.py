@@ -116,13 +116,31 @@ class TenantSession:
             return select(model).where((column == self.context.tenant_id) | column.is_(None))
         return select(model).where(column == self.context.tenant_id)
 
+    def tenant_clause(self, model: type[Any]):
+        """The tenant predicate on its own, for composing into a hand-built statement.
+
+        Aggregates such as select(func.count(Model.id)) cannot use select() above, so they
+        compose this instead of hand-writing the comparison and risking it being forgotten.
+        """
+        column = _tenant_column(model)
+        if self._is_shared_allowed(model):
+            return (column == self.context.tenant_id) | column.is_(None)
+        return column == self.context.tenant_id
+
     async def list(self, model: type[T], *, skip: int = 0, limit: int = 50) -> list[T]:
         result = await self._session.scalars(self.select(model).offset(skip).limit(limit))
         return list(result.all())
 
-    async def count(self, model: type[T]) -> int:
-        column = _tenant_column(model)
-        stmt = select(func.count()).select_from(model).where(column == self.context.tenant_id)
+    async def count(self, model: type[T], *where) -> int:
+        """Count this tenant's rows, with optional extra predicates.
+
+        Taking the predicates here means a paginated endpoint never has to hand-write
+        select(func.count(Model.id)), which is the form that slips past review with the
+        tenant filter missing.
+        """
+        stmt = select(func.count()).select_from(model).where(self.tenant_clause(model))
+        if where:
+            stmt = stmt.where(*where)
         return await self._session.scalar(stmt) or 0
 
     async def scalar(self, statement):

@@ -7,14 +7,16 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, get_tenant_context, require_roles
 from app.core.config import settings
 from app.core.security import hash_password
 from app.db.session import get_db
-from app.models.models import PasswordResetToken, RefreshSession, Role, User
+from app.db.tenant_session import TenantContext
+from app.models.models import Organization, PasswordResetToken, RefreshSession, Role, User
 from app.schemas.common import TokenPair, UserOut
 from app.services.audit import record_audit
 from app.services.auth import authenticate, create_user, issue_tokens, rotate_refresh_token
+from app.services.tenancy import ensure_membership
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 class LoginRequest(BaseModel): email: str = Field(min_length=3, max_length=320); password: str = Field(min_length=1, max_length=256)
@@ -104,7 +106,15 @@ async def confirm_reset(body: PasswordResetConfirm, db: AsyncSession = Depends(g
 async def me(user: User = Depends(get_current_user)): return user
 
 @router.post('/users', response_model=UserOut)
-async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value))):
+async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_roles(Role.ADMIN.value)), context: TenantContext = Depends(get_tenant_context)):
     try: user = await create_user(db, body.email, body.full_name, body.password, body.role)
     except ValueError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await record_audit(db, actor_user_id=admin.id, action='user.created', resource_type='user', resource_id=user.id); await db.commit(); await db.refresh(user); return user
+    await db.flush()
+    # Staff created by an administrator join THAT administrator's organization. Without a
+    # membership the new account authenticates but cannot reach a single tenant-scoped
+    # endpoint, so the account would look created and be unusable.
+    organization = await db.get(Organization, context.tenant_id)
+    if organization is None: raise HTTPException(status_code=409, detail='Your organization no longer exists')
+    membership = await ensure_membership(db, user, organization)
+    await record_audit(db, actor_user_id=admin.id, action='user.created', resource_type='user', resource_id=user.id, metadata={'organization_id': str(organization.id), 'membership_role': membership.role})
+    await db.commit(); await db.refresh(user); return user

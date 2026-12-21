@@ -503,6 +503,9 @@ class JobProcessor:
 
             transcript = Transcript(
                 interview_id=interview.id,
+                # Inherit the tenant from the interview: a row written without it is
+                # invisible to every tenant-scoped reader.
+                tenant_id=interview.tenant_id,
                 original_text=result.text,
                 language=result.language,
                 provider=provider.name,
@@ -520,6 +523,7 @@ class JobProcessor:
                 db.add(
                     TranscriptSegment(
                         transcript_id=transcript.id,
+                        tenant_id=interview.tenant_id,
                         sequence=segment.sequence,
                         start_seconds=segment.start_seconds,
                         end_seconds=segment.end_seconds,
@@ -549,6 +553,7 @@ class JobProcessor:
                 db.add(
                     ProcessingJob(
                         interview_id=interview.id,
+                        tenant_id=interview.tenant_id,
                         job_type="summary",
                         status="queued",
                         max_attempts=settings.processing_max_attempts,
@@ -650,6 +655,7 @@ class JobProcessor:
                 db.add(
                     Summary(
                         interview_id=interview.id,
+                        tenant_id=interview.tenant_id,
                         data=result.model_dump(),
                         provider=provider.name,
                         model_name=provider.model_name,
@@ -686,6 +692,7 @@ class JobProcessor:
                 db.add(
                     ProcessingJob(
                         interview_id=interview.id,
+                        tenant_id=interview.tenant_id,
                         job_type="form_extraction",
                         status="queued",
                         max_attempts=settings.processing_max_attempts,
@@ -789,6 +796,7 @@ class JobProcessor:
                 form = InterviewForm(
                     interview_id=interview.id,
                     template_version_id=template.id,
+                    tenant_id=interview.tenant_id,
                 )
 
                 db.add(form)
@@ -920,6 +928,7 @@ class JobProcessor:
                     db.add(
                         InterviewFormFieldValue(
                             form_id=form.id,
+                            tenant_id=form.tenant_id,
                             field_id=fid,
                             value=value,
                             generated_value=value,
