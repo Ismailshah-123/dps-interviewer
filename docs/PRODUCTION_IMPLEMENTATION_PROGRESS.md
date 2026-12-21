@@ -206,22 +206,148 @@ Verified through the Render connector, not assumed.
 | Converting routers to `TenantSession` | Fresh installs had no organization, so the seeded admin held no membership; staff created via API got no membership; the worker wrote every row with `tenant_id` NULL |
 | Writing rate-limit tests | The decorator sat above `@router.post`, so nothing was limited — silently |
 
+## Session 4 (2026-12-21): the deployment is live
+
+**The service is running for the first time since 16 November.**
+
+    GET /api/v1/health/ready
+    {"status":"ready","checks":{"database":"ok","storage":"ok",
+     "transcription_provider":"groq","summarization_provider":"groq"}}
+
+    API  https://dps-interviewer-6.onrender.com   (srv-dblp8ku417fc73b500b0)
+    App  https://dps-interviewer-7.onrender.com   (srv-dbm0ni59fdbs73bfo770)
+    DB   dps-interviewer-db (dpg-dckmgi9ksfps73eq1ihg-a), free, Oregon, PG16
+
+### Why it had been down, and it was not what the logs first suggested
+
+The crash loop showed `socket.gaierror` -- DNS failure -- because the old database had
+been deleted. After a new database was attached the deploy failed differently:
+
+    File ".../sqlalchemy/dialects/postgresql/psycopg2.py", line 697, in import_dbapi
+        import psycopg2
+    ModuleNotFoundError: No module named 'psycopg2'
+
+Render presents its connection string as `postgresql://...`, labelled "Internal Database
+URL". SQLAlchemy maps that scheme to psycopg2, a SYNCHRONOUS driver that is not in the
+dependency set, so `create_async_engine` fails at import. The message names neither the
+cause nor the fix, and the failure happens in `alembic upgrade head` -- before uvicorn --
+so nothing in the application logs explains it.
+
+`Settings._require_async_driver` now rewrites `postgresql://` and the legacy `postgres://`
+onto `postgresql+asyncpg://`. It lives in config rather than at the engine so that Alembic
+is covered too, which is where the failure actually occurred. Seven regression tests;
+removing the fix fails four of them.
+
+This is worth remembering because it would recur on ANY managed provider: Neon, Supabase
+and Heroku all hand out the same scheme.
+
+### Notifications (section 14) -- complete, backend and frontend
+
+13 events, in-app channel, per-user preferences, inbox API, and a UI with an unread badge.
+
+Design decisions that are load-bearing:
+
+  * `notify()` never raises and never commits. Section 14 requires that notification
+    failure not block core interview operations; catching everything means a caller
+    CANNOT make a notification mandatory by accident. Not committing means a notification
+    about an approval cannot outlive a rolled-back approval.
+  * Deduplication is `UniqueConstraint(user_id, dedupe_key)`, not a lookup, so a retried
+    worker job collapses to one row rather than depending on the service remembering.
+  * An absent preference means SEND, so a new event type reaches people without every
+    existing user opting in.
+  * `ACCOUNT_SECURITY` ignores preferences entirely. An attacker holding a session must
+    not be able to mute the warning about it.
+  * Notifications carry a title, a short body and a resource REFERENCE -- never transcript,
+    summary or assessment text. This is the most widely read table in the system, and an
+    email channel would copy its contents off the platform.
+
+`user.invitation` is deliberately NOT wired: its recipient has no account yet, so an
+in-app notification would have no reader, and no email channel exists. Wiring it would
+have produced a green checkbox and no delivered message.
+
+### Two defects caught before they shipped
+
+**Runtime-resolved enum members.** `NotificationEvent.REVIEW_APPROVED` and
+`.REVIEW_CORRECTION_REQUESTED` do not exist; the members are `PRINCIPAL_APPROVED` and
+`CORRECTION_REQUESTED`. Because the attribute is resolved when the LINE RUNS, the module
+imported cleanly and the error would have appeared only when a principal approved an
+interview -- a 500 on the one action the reviewer needed. A source scan now pins every
+reference (`test_every_notification_event_reference_in_the_app_resolves`), verified by
+reintroducing a bad name.
+
+**`Candidate.full_name` does not exist** (the column is `.name`), which made every
+interview creation a 500. Caught by the cross-tenant journey tests, which exercise the
+HTTP layer rather than the service layer.
+
+Both are the same shape: an attribute that type checking would have caught, in a code path
+no import touches. This is the strongest argument yet for clearing the mypy backlog.
+
+### Correction to an earlier claim in this document
+
+Previous sessions recorded that the mypy backlog "includes two real bugs in admin.py".
+**That is wrong, and it has been checked:** SQLAlchemy 2.0.59 folds `or_(cond, False)` to
+`cond` correctly, and `storage_key` exists on both `Recording` and `StoredDocument`. The
+admin.py errors are typing gaps, not defects. The backlog is still worth clearing -- see
+the two defects above -- but not for that reason.
+
+### Scoping guard: a stronger property rather than a waiver
+
+The guard flagged the notifications router, correctly, since notification rows carry
+`tenant_id`. Rather than add it to the legacy allowlist, the guard now PROVES that every
+handler querying those rows filters on `user_id == user.id`. That is strictly narrower
+than tenant scoping, because a user reaches an organization only through `Membership`.
+Verified by deleting the predicate from `mark_read` and confirming the guard fails.
+
+### Verification run this session
+
+    Backend          271 tests, 0 failures
+    Frontend          43 tests (was 35), typecheck clean, build clean
+    ruff             clean
+    mypy             new files clean; 52-error backlog untouched
+    Migrations       c1d2e3f40005 round-trips on SQLite AND real PostgreSQL 16
+    Production       /health/ready green; 62 endpoints; app shell renders
+
+Note: `tsc --noEmit` passed an unused type import that `tsc -b` rejected. The BUILD is the
+stricter gate of the two.
+
+Note: the SQLite test database is not reset between runs, and stale rows from an
+interrupted run cause confusing "Email already exists" failures in unrelated tests. Delete
+`backend/test_dps.db` when a failure looks impossible.
+
 ## Next session: start here
 
-1. **Get the demo back up** — decide the database (external free Postgres recommended),
-   set `DATABASE_URL`, set the health check path, delete the 8 dead services.
-   **Still the only thing blocking a working demo.**
-2. **Write the cross-tenant journey tests** (spec §25 Journey E) against real HTTP
-   endpoints with two seeded schools, not just `TenantSession` in isolation. This is the
-   acceptance gate for phase 4.
-3. **Then** phase 4 (`NOT NULL` + tenant-first indexes, drop the deprecated `User.role`),
-   gated on 2.
-4. Remaining frontend areas: Interview Calendar, Reports, Notifications, Billing, and a
-   super-admin dashboard (needs a platform-stats endpoint that does not exist yet).
-5. Remaining backend: notification system (§14, none of the 13 events exist), the 52 mypy
-   errors (two are real bugs in `admin.py`), alert rules for §22.
-6. Cannot be finished without you: load testing (needs a running system), Urdu
-   transcription evaluation (needs authorised recordings), production verification.
+### Verified working in production
+Database, R2 storage, Groq providers, migrations, 62 endpoints, the app shell and sign-in
+page. The admin account seeds as `admin@dps.edu.pk` with `DEFAULT_ADMIN_PASSWORD`.
 
-Independent of all the above, still open: rate limiting (MISS-2) and the scheduled
-retention worker (MISS-4).
+### Not verified, and why
+  * **CORS between the two origins.** It could not be confirmed without signing in, and
+    this session had no password and would not ask for one. A single successful login
+    settles it.
+  * **Load testing** -- needs a running system and a load generator.
+  * **Urdu transcription accuracy** -- needs sample audio the school is permitted to share.
+    Section 10 asks for a quality claim; making one without authorised audio would be
+    fabrication.
+  * **Restore from backup** -- no restore has EVER been performed. The runbook is untested.
+
+### Operational, needs a person
+  * `healthCheckPath` is still EMPTY on the web service. Set it to
+    `/api/v1/health/ready`. Without it Render cannot distinguish a wedged instance from a
+    healthy one, which is part of why a five-week outage went unnoticed.
+  * The free database **expires 2027-01-20** and is then deleted WITH its snapshots. This
+    has now taken the deployment down twice. Move to a provider whose free tier does not
+    expire, or diarise it.
+  * The free web instance sleeps after 15 minutes idle; the first request then takes
+    30-60 seconds. This matters for any demonstration.
+  * `R2_ENDPOINT` is set but the code reads `R2_ENDPOINT_URL`. It works only through the
+    account-id fallback. Rename it.
+
+### Engineering, in priority order
+  1. **Clear the mypy backlog (52 errors).** Two 500-level defects this session were of
+     exactly the kind it catches.
+  2. **Phase 4 contract migration** -- `NOT NULL` on `tenant_id`, tenant-first indexes,
+     drop the legacy `User.role`. Unblocked; needs a maintenance window.
+  3. Remaining section 16.1 screens: interview calendar, reports, billing, super-admin
+     dashboard (needs a platform-stats endpoint).
+  4. Accessibility audit against WCAG 2.2 AA (section 16.5).
+  5. Alert rules (section 22).
