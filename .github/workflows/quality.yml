@@ -13,9 +13,13 @@ concurrency:
   group: quality-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Test-only values. Never reuse these anywhere real.
+  CI_SECRET_KEY: "ci-only-secret-key-with-more-than-thirty-two-characters"
+
 jobs:
-  backend-role-tests:
-    name: Backend authorization and workflow tests
+  backend:
+    name: Backend lint, types, migrations and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -23,25 +27,61 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
+
       - name: Install backend and test dependencies
         run: python -m pip install -e ".[dev]"
-      - name: Verify database migrations
+
+      - name: Lint (ruff)
+        run: ruff check app tests
+
+      - name: Static type check (mypy)
+        # Non-blocking: 52 pre-existing errors are tracked in
+        # docs/PRODUCTION_READINESS_AUDIT.md (finding QA-3) and burned down
+        # incrementally. Flip continue-on-error to false once the count reaches zero.
+        continue-on-error: true
+        run: mypy app
+
+      - name: Verify database migrations apply from scratch
         env:
-          SECRET_KEY: "ci-only-secret-key-with-more-than-thirty-two-characters"
+          SECRET_KEY: ${{ env.CI_SECRET_KEY }}
           DATABASE_URL: "sqlite+aiosqlite:///./migration-check.db"
           ENVIRONMENT: "test"
+          DPS_ENV_FILE: ""
         run: alembic upgrade head
-      - name: Test principal and end-to-end workflow
-        run: python -m pytest tests/unit/test_principal_role.py tests/integration/test_workflow_api.py
 
-  frontend-checks:
-    name: Frontend tests and production build
+      - name: Verify a single migration head (no branched history)
+        env:
+          SECRET_KEY: ${{ env.CI_SECRET_KEY }}
+          DATABASE_URL: "sqlite+aiosqlite:///./migration-check.db"
+          ENVIRONMENT: "test"
+          DPS_ENV_FILE: ""
+        run: |
+          heads="$(alembic heads | grep -c '(head)')"
+          echo "alembic heads: $heads"
+          if [ "$heads" -ne 1 ]; then
+            echo "::error::Expected exactly 1 migration head, found $heads. Merge the branches."
+            exit 1
+          fi
+
+      # The whole suite, not a hand-picked subset. The previous workflow ran only
+      # test_principal_role.py and test_workflow_api.py, which is how 8 broken tests
+      # reached main unnoticed.
+      - name: Backend test suite
+        env:
+          SECRET_KEY: ${{ env.CI_SECRET_KEY }}
+          ENVIRONMENT: "test"
+          DPS_ENV_FILE: ""
+        run: python -m pytest tests/ -q
+
+  frontend:
+    name: Frontend lint, types, tests and production build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -49,15 +89,66 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+
       - name: Install frontend dependencies
         run: npm ci
-      - name: Run frontend tests
+
+      - name: Lint (oxlint)
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Frontend tests
         run: npm test
-      - name: Build production frontend
+
+      - name: Production build
         run: npm run build
+
+  security:
+    name: Secret and dependency scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          # gitleaks needs history to scan past commits, not just the tip.
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies for auditing
+        working-directory: backend
+        run: python -m pip install -e "."
+
+      - name: Python dependency vulnerability scan (pip-audit)
+        # Non-blocking until the current advisory list is triaged, so a new upstream CVE
+        # cannot block an unrelated hotfix. Findings still appear in the job log.
+        continue-on-error: true
+        run: |
+          python -m pip install pip-audit
+          pip-audit --desc --progress-spinner off
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: npm dependency vulnerability scan
+        continue-on-error: true
+        working-directory: frontend
+        run: npm audit --audit-level=high
