@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ATTENTION, formatWhen, linkFor } from './NotificationsPage'
+import { ATTENTION, formatWhen, linkFor } from './helpers'
 import type { AppNotification } from '@/lib/types'
 
 function notification(partial: Partial<AppNotification> = {}): AppNotification {

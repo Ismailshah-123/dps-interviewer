@@ -65,6 +65,35 @@ export function CandidatesPage() {
             />
           ) : (
             <>
+              {/* Same reasoning as the interview list: six columns do not fit a phone,
+                  and a row that is only clickable via onClick is not reachable by
+                  keyboard either. On mobile each candidate is a real link. */}
+              <ul className="space-y-2 md:hidden" aria-label="Candidates">
+                {list.data.items.map((c) => (
+                  <li key={c.id}>
+                    <Link
+                      to={`/candidates/${c.id}`}
+                      className="block rounded-md border p-3 transition-colors active:bg-accent"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{c.name}</div>
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {c.reference_number}
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {c.grade ?? '—'}
+                        </span>
+                      </div>
+                      <div className="mt-2 text-xs text-muted-foreground">
+                        Interview {formatDateTime(c.interview_datetime)}
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden md:block">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -93,6 +122,7 @@ export function CandidatesPage() {
                   ))}
                 </TableBody>
               </Table>
+              </div>
               <Pagination meta={list.data.meta} onPage={(s) => setParams({ ...(q ? { q } : {}), skip: String(s) })} />
             </>
           )}
