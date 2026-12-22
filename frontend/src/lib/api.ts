@@ -287,6 +287,16 @@ export const api = {
 
   users: (params: ListParams & { role?: Role } = {}) => request<Page<User>>('/users', { query: { ...params } }),
   createUser: (body: { email: string; full_name: string; password: string; role: Role }) => request<User>('/auth/users', { method: 'POST', body }),
+  /**
+   * Set a new password for a member of staff who cannot sign in. The server revokes
+   * their sessions and notifies them; the password is never returned.
+   */
+  resetUserPassword: (id: string, newPassword: string) =>
+    request<{ message: string }>(`/auth/users/${id}/reset-password`, {
+      method: 'POST',
+      body: { new_password: newPassword },
+    }),
+
   updateUser: (id: string, body: Partial<Pick<User, 'full_name' | 'role' | 'is_active'>>) => request<User>(`/users/${id}`, { method: 'PATCH', body }),
   storageHealth: () => request<StorageHealth>('/admin/storage/health'),
   storageAssets: (params: ListParams & { kind?: 'all' | 'recording' | 'pdf'; q?: string } = {}) =>

@@ -34,6 +34,99 @@ export const staffSchema = z.object({
 })
 type StaffValues = z.infer<typeof staffSchema>
 
+function ResetPasswordDialog({
+  user,
+  onOpenChange,
+}: {
+  user: User | null
+  onOpenChange: (open: boolean) => void
+}) {
+  const [password, setPassword] = useState('')
+  const [done, setDone] = useState(false)
+
+  const reset = useMutation({
+    mutationFn: (value: string) => api.resetUserPassword(user!.id, value),
+    onSuccess: () => setDone(true),
+  })
+
+  function close() {
+    // Clear the password from component state on close. It is a live credential for
+    // however long this component stays mounted, and there is no reason to keep it.
+    setPassword('')
+    setDone(false)
+    reset.reset()
+    onOpenChange(false)
+  }
+
+  return (
+    <Dialog open={Boolean(user)} onOpenChange={(open) => (open ? null : close())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Reset password</DialogTitle>
+          <DialogDescription>
+            For {user?.full_name} ({user?.email}). They will be signed out everywhere and
+            told that you did this. Give them the new password in person or by a channel
+            you trust, and ask them to change it.
+          </DialogDescription>
+        </DialogHeader>
+
+        {done ? (
+          <p className="text-sm">
+            Password set. {user?.full_name} can sign in with it now, and their other
+            sessions have been ended.
+          </p>
+        ) : (
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              reset.mutate(password)
+            }}
+          >
+            <div className="space-y-1">
+              <Label htmlFor="reset-password">New password</Label>
+              {/*
+                type="text", deliberately. The administrator has to read this out or copy
+                it accurately to someone who cannot sign in; a masked field invites a typo
+                that locks the person out a second time. It is a temporary credential, on
+                screen only while this dialog is open, and the person it belongs to is
+                expected to change it.
+              */}
+              <Input
+                id="reset-password"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                minLength={12}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 12 characters"
+              />
+              <p className="text-xs text-muted-foreground">
+                Minimum 12 characters. Shown as you type so you can pass it on correctly.
+              </p>
+            </div>
+            {reset.isError && (
+              <p className="text-sm text-destructive">
+                {(reset.error as Error).message || 'The password could not be reset.'}
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={close}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={password.length < 12 || reset.isPending}>
+                {reset.isPending ? 'Setting…' : 'Set password'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function CreateStaffDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient()
   const form = useForm<StaffValues>({ resolver: zodResolver(staffSchema), defaultValues: { role: 'interviewer', full_name: '', email: '', password: '' } })
@@ -104,7 +197,15 @@ function CreateStaffDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   )
 }
 
-function UserRow({ u, self }: { u: User; self: boolean }) {
+function UserRow({
+  u,
+  self,
+  onResetPassword,
+}: {
+  u: User
+  self: boolean
+  onResetPassword: (user: User) => void
+}) {
   const qc = useQueryClient()
   const update = useMutation({
     mutationFn: (body: Partial<Pick<User, 'role' | 'is_active'>>) => api.updateUser(u.id, body),
@@ -134,9 +235,14 @@ function UserRow({ u, self }: { u: User; self: boolean }) {
       <TableCell>{u.is_active ? <ToneBadge tone="success">Active</ToneBadge> : <ToneBadge tone="neutral">Deactivated</ToneBadge>}</TableCell>
       <TableCell className="text-muted-foreground">{formatDateTime(u.created_at)}</TableCell>
       <TableCell className="text-right">
-        <Button variant="outline" size="sm" disabled={self || update.isPending} onClick={() => update.mutate({ is_active: !u.is_active })}>
-          {u.is_active ? 'Deactivate' : 'Reactivate'}
-        </Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" size="sm" disabled={!u.is_active} onClick={() => onResetPassword(u)}>
+            Reset password
+          </Button>
+          <Button variant="outline" size="sm" disabled={self || update.isPending} onClick={() => update.mutate({ is_active: !u.is_active })}>
+            {u.is_active ? 'Deactivate' : 'Reactivate'}
+          </Button>
+        </div>
       </TableCell>
     </TableRow>
   )
@@ -146,9 +252,11 @@ export function UsersPage() {
   const { user } = useAuth()
   const [skip, setSkip] = useState(0)
   const [open, setOpen] = useState(false)
+  const [resetting, setResetting] = useState<User | null>(null)
   const users = useQuery({ queryKey: ['users', { skip }], queryFn: () => api.users({ skip, limit: 25 }) })
   return (
     <>
+      <ResetPasswordDialog user={resetting} onOpenChange={(o) => (o ? null : setResetting(null))} />
       <PageHeader
         title="Staff accounts"
         description="Create accounts, assign roles and deactivate access. Role changes and deactivation take effect on the next request."
@@ -178,7 +286,7 @@ export function UsersPage() {
                 </TableHeader>
                 <TableBody>
                   {users.data.items.map((u) => (
-                    <UserRow key={u.id} u={u} self={u.id === user?.id} />
+                    <UserRow key={u.id} u={u} self={u.id === user?.id} onResetPassword={setResetting} />
                   ))}
                 </TableBody>
               </Table>

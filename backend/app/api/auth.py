@@ -1,5 +1,6 @@
 import secrets
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
@@ -172,6 +173,105 @@ async def create_staff(body: UserCreate, db: AsyncSession = Depends(get_db), adm
     membership = await ensure_membership(db, user, organization)
     await record_audit(db, actor_user_id=admin.id, action='user.created', resource_type='user', resource_id=user.id, metadata={'organization_id': str(organization.id), 'membership_role': membership.role})
     await db.commit(); await db.refresh(user); return user
+
+
+class AdminPasswordReset(BaseModel):
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+@router.post('/users/{user_id}/reset-password')
+async def admin_reset_password(
+    user_id: UUID,
+    body: AdminPasswordReset,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_roles(Role.ADMIN.value)),
+    context: TenantContext = Depends(get_tenant_context),
+):
+    """Set a new password for a member of staff who cannot sign in.
+
+    Without this a forgotten password was unrecoverable: no mail server is configured, so
+    the self-service reset issues a token that reaches nobody, and there was no other way
+    back in. In a school of twenty teachers that is a question of weeks.
+
+    Three constraints make it safe enough to hand to a school administrator.
+
+    SAME ORGANIZATION ONLY. The target must hold an active membership of the caller's
+    tenant. Otherwise an administrator at one school could reset an account at another,
+    which is the whole multi-tenant boundary gone in one request.
+
+    NO UPWARD RESET. An administrator may not reset a SUPER_ADMIN. A school administrator
+    who could would simply take the platform: set the password, sign in, and hold every
+    permission there is. This is the quiet escalation path that an endpoint like this
+    exists to create, so it is closed explicitly rather than left to role arithmetic.
+
+    EVERY SESSION REVOKED, AND THE OWNER TOLD. The account's refresh tokens are revoked,
+    so a session open on a lost phone stops working, and an ACCOUNT_SECURITY notification
+    goes to the owner -- which they see at their next sign-in whatever their notification
+    preferences say. That notification is the check on this endpoint: an administrator who
+    resets an account in order to use it cannot do so unnoticed, and the audit record
+    names them.
+
+    The administrator necessarily knows the new password, so this is a temporary
+    credential to be handed over and changed, not a way to set someone's lasting one. The
+    proper follow-up is to force a change at next sign-in; until that exists, the
+    notification and the audit entry are what make the action visible.
+    """
+    target = await db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail='User not found')
+
+    membership = await db.scalar(
+        select(Membership).where(
+            Membership.user_id == target.id,
+            Membership.organization_id == context.tenant_id,
+            Membership.is_active.is_(True),
+        )
+    )
+    if membership is None:
+        # Deliberately the same answer as a missing user: whether an account exists at
+        # another school is not this administrator's to learn.
+        raise HTTPException(status_code=404, detail='User not found')
+
+    if membership.role == OrgRole.SUPER_ADMIN.value:
+        raise HTTPException(
+            status_code=403,
+            detail='A platform administrator account cannot be reset from here',
+        )
+
+    target.password_hash = hash_password(body.new_password)
+    # Same revocation the self-service reset performs: a session open on a lost or
+    # handed-on device must not survive the password that protected it.
+    await db.execute(
+        RefreshSession.__table__.update()
+        .where(RefreshSession.user_id == target.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )
+    await notify(
+        db,
+        user_id=target.id,
+        event=NotificationEvent.ACCOUNT_SECURITY.value,
+        title='Your password was reset by an administrator',
+        body=(
+            f'{admin.full_name} set a new password for your account and signed out your '
+            'other sessions. Please change it after signing in. If you did not ask for '
+            'this, report it immediately.'
+        ),
+        tenant_id=context.tenant_id,
+        resource_type='user',
+        resource_id=target.id,
+    )
+    await record_audit(
+        db,
+        actor_user_id=admin.id,
+        action='user.password_reset_by_admin',
+        resource_type='user',
+        resource_id=target.id,
+        metadata={'organization_id': str(context.tenant_id), 'target_role': membership.role},
+    )
+    await db.commit()
+    # The password is never echoed: the administrator already has it, and a response body
+    # is logged and cached in places a password should not reach.
+    return {'message': 'Password reset. Tell the user to sign in and change it.'}
 
 
 class InvitationAccept(BaseModel):
