@@ -145,3 +145,69 @@
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }
+
+/*
+ * School crest. The depth is built from three cheap pieces rather than a WebGL canvas:
+ * a transform on the body, a stack of tightly spaced shadows standing in for an extruded
+ * edge, and a fixed diagonal highlight. It costs nothing to render and degrades to a
+ * flat mark wherever transforms are unavailable.
+ */
+.school-crest {
+  display: inline-block;
+  flex: none;
+}
+
+.school-crest__body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  /* Layered shadows read as thickness at the rim, then as a cast shadow below. */
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.22)) drop-shadow(0 2px 1px rgb(0 0 0 / 0.18))
+    drop-shadow(0 6px 10px rgb(0 0 0 / 0.28));
+}
+
+.school-crest__image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* Keeps the gold rim from going muddy once the crest is tilted. */
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.school-crest__monogram {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.06));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: inherit;
+}
+
+.school-crest__sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  /* One soft diagonal pass. A moving sheen draws the eye away from the page. */
+  background: linear-gradient(
+    125deg,
+    rgb(255 255 255 / 0.3) 0%,
+    rgb(255 255 255 / 0.06) 32%,
+    transparent 58%
+  );
+  mix-blend-mode: screen;
+  transform: translateZ(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .school-crest__body {
+    transition: none;
+  }
+}

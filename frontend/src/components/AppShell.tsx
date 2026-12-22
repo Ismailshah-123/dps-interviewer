@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { ROLE_LABEL } from '@/lib/status'
 import type { Role } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { SchoolCrest } from '@/components/SchoolCrest'
 
 interface NavItem {
   to: string
@@ -50,7 +51,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <Link to="/dashboard" className="flex items-center gap-3 px-5 py-5" onClick={onNavigate}>
-        <div className="flex size-9 items-center justify-center rounded-md bg-white/10 text-sm font-semibold">DPS</div>
+        <SchoolCrest size={36} interactive={false} />
         <div className="leading-tight">
           <div className="text-sm font-semibold">Interview Documentation</div>
           <div className="text-xs text-sidebar-muted">Dawood Public School</div>

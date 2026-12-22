@@ -13,6 +13,7 @@ import { Spinner } from '@/components/common'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from './AuthProvider'
 import { PasswordResetDialog } from './PasswordResetDialog'
+import { SchoolCrest } from '@/components/SchoolCrest'
 
 const schema = z.object({
   email: z.string().trim().min(3, 'Enter your school email address'),
@@ -46,7 +47,11 @@ export function LoginPage() {
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="hidden flex-col justify-between bg-sidebar p-10 text-sidebar-foreground lg:flex">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-md bg-white/10 font-semibold">DPS</div>
+          {/* 72px, not the 40px the old monogram used. The school crest carries its name
+              around the rim and "Knowledge to Empower" beneath; below about 64px that
+              text is a grey smudge and the crest reads as a coloured dot. The sign-in
+              screen has room, so it gets a size where the crest is actually legible. */}
+          <SchoolCrest size={72} />
           <span className="font-medium">Dawood Public School</span>
         </div>
         <div className="max-w-md space-y-4">
