@@ -1,0 +1,17 @@
+{
+  "name": "DPS Interview Documentation",
+  "short_name": "DPS Interviews",
+  "description": "Record admission interviews with consent, produce a transcript and a draft interview form for staff review.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#102048",
+  "theme_color": "#102048",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

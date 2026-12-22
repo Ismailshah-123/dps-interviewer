@@ -24,6 +24,11 @@ test-results/
 # Local runtime artefacts
 backend/.e2e/
 .logs-*.txt
+# Generated test media and any real evaluation recordings. Recordings of children must
+# never reach the repository; scripts/make_test_media.sh rebuilds the synthetic ones.
+samples/interview.*
+backend/tests/interview.*
+samples/evaluation/
 samples/synthetic/*.wav
 samples/synthetic/*.webm
 frontend/test-results/
