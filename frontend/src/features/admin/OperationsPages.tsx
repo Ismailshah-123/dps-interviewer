@@ -268,7 +268,7 @@ export function SystemPage() {
             ) : ready.isError ? (
               <ErrorState error={ready.error} title="Not ready" />
             ) : (
-              <dl className="grid grid-cols-2 gap-4">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {Object.entries(ready.data.checks).map(([k, v]) => (
                   <KeyValue key={k} label={k.replace(/_/g, ' ')}>
                     {v === 'ok' ? <ToneBadge tone="success">ok</ToneBadge> : v === 'unavailable' ? <ToneBadge tone="danger">unavailable</ToneBadge> : v}

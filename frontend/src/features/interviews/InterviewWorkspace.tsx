@@ -71,7 +71,15 @@ export function InterviewWorkspace() {
         </div>
       )}
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
-        <TabsList className="mb-4">
+        {/*
+          TabsList is `inline-flex w-fit` with no wrapping and no overflow of its own, so
+          these five labels ("Recording & status", "Transcript", "AI summary", "Form",
+          "Review") run well past the width of a phone and push the page sideways. This is
+          the screen staff spend nearly all their time on, so it has to survive a 360px
+          display. max-w-full caps the strip at its container and overflow-x-auto lets it
+          scroll instead of stretching the page; nothing changes above that width.
+        */}
+        <TabsList className="mb-4 max-w-full justify-start overflow-x-auto">
           <TabsTrigger value="overview">Recording & status</TabsTrigger>
           <TabsTrigger value="transcript" disabled={!hasOutputs}>
             Transcript

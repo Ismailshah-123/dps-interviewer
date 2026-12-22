@@ -274,7 +274,7 @@ export function StoragePage() {
             ) : null}
             {selected && (
               <div className="space-y-3 border-t pt-4">
-                <dl className="grid grid-cols-2 gap-3 text-sm">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <div><dt className="text-xs text-muted-foreground">Candidate</dt><dd className="mt-1 font-medium">{selected.candidate_name}</dd></div>
                   <div><dt className="text-xs text-muted-foreground">Reference</dt><dd className="mt-1 font-mono text-xs">{selected.candidate_reference}</dd></div>
                   <div><dt className="text-xs text-muted-foreground">File size</dt><dd className="mt-1">{formatBytes(selected.size_bytes)}</dd></div>
